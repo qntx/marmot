@@ -62,12 +62,12 @@ Bulk byte fields never hex-encode into the envelope. Exactly four fields
 are **payload references** — a JSON number indexing the call's or the
 reply's payload list:
 
-| Message                    | Field                  | Direction       |
-| -------------------------- | ---------------------- | --------------- |
-| `seal_attachment` request  | `attachment.plaintext` | host → bridge   |
-| `open_attachment` request  | `ciphertext`           | host → bridge   |
-| `sealed_attachment` result | `ciphertext`           | bridge → host   |
-| `attachment` result        | `plaintext`            | bridge → host   |
+| Message                    | Field                  | Direction     |
+| -------------------------- | ---------------------- | ------------- |
+| `seal_attachment` request  | `attachment.plaintext` | host → bridge |
+| `open_attachment` request  | `ciphertext`           | host → bridge |
+| `sealed_attachment` result | `ciphertext`           | bridge → host |
+| `attachment` result        | `plaintext`            | bridge → host |
 
 Rules:
 

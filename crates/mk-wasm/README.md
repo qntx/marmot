@@ -7,14 +7,16 @@ artifact behind the `@qntx/marmot-wasm` npm package. It exports one class:
 MarmotBridge {
   constructor(load: () => Uint8Array, commit: (batch: Uint8Array) => void);
   open(Uint8Array): Uint8Array;   // encoded OpenResponse
-  call(Uint8Array): Uint8Array;   // encoded Response
+  call(Uint8Array, Uint8Array[]): Uint8Array[];
+  // [encoded Response, ...reply payloads]
   drain(): Uint8Array;            // encoded DrainResponse
   close(): void;
 }
 ```
 
 Every method is bytes-in/bytes-out, matching the `mk-bridge` envelopes
-exactly. `load` returns the encoded durable rows and `commit` accepts one
+exactly; `call` carries the request's binary payloads in and the reply's
+out (bounds enforced on the incoming byte lengths before copying). `load` returns the encoded durable rows and `commit` accepts one
 encoded batch; a throw out of either is a `HostError` and poisons the
 bridge.
 
