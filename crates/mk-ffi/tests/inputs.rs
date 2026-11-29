@@ -74,10 +74,10 @@ unsafe fn raw_call(
 ) {
     let mut reply = empty_reply();
     unsafe { mk_bridge_call(handle, ptr, len, std::ptr::null(), 0, &mut reply) };
-    if !out.is_null() {
-        unsafe { std::ptr::write(out, reply.response) };
-    } else {
+    if out.is_null() {
         unsafe { mk_bytes_free(reply.response) };
+    } else {
+        unsafe { std::ptr::write(out, reply.response) };
     }
 }
 

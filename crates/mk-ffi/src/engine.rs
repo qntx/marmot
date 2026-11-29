@@ -170,16 +170,12 @@ impl Engine {
     /// `Err(phase)` when no answer can come: the phase observed before
     /// dispatch, or `Poisoned` when the channel died mid-flight (the
     /// engine thread is gone).
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "the jobs guard must live until the reply arrives — early release breaks FIFO"
-    )]
     pub(crate) fn submit(
         &self,
         make: impl FnOnce(Sender<Vec<u8>>) -> Job,
     ) -> Result<Vec<u8>, Phase> {
         let (reply, wait) = channel();
-        self.dispatch(make(reply), wait)
+        self.dispatch(make(reply), &wait)
     }
 
     /// [`Self::submit`] for a `mk_bridge_call` job, whose reply carries
@@ -189,12 +185,16 @@ impl Engine {
         make: impl FnOnce(Sender<mk_bridge::Reply>) -> Job,
     ) -> Result<mk_bridge::Reply, Phase> {
         let (reply, wait) = channel();
-        self.dispatch(make(reply), wait)
+        self.dispatch(make(reply), &wait)
     }
 
     /// The shared submit path: queue one job and block on its reply,
     /// whatever the reply type.
-    fn dispatch<T>(&self, job: Job, wait: Receiver<T>) -> Result<T, Phase> {
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the jobs guard must live until the reply arrives — early release breaks FIFO"
+    )]
+    fn dispatch<T>(&self, job: Job, wait: &Receiver<T>) -> Result<T, Phase> {
         let phase = self.phase();
         if phase != Phase::Running {
             return Err(phase);

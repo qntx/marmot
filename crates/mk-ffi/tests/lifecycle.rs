@@ -141,10 +141,6 @@ fn double_free_is_noop() {
 /// A never-issued token behaves exactly like a freed one.
 #[test]
 fn unknown_handle_answers_not_open() {
-    let mut out = MkBytes {
-        ptr: std::ptr::null_mut(),
-        len: 0,
-    };
     let envelope = call_envelope(
         Time {
             unix_ms: 1_700_000_000_000,

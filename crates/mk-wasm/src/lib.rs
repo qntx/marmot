@@ -141,6 +141,10 @@ impl MarmotBridge {
     /// Payload bounds are checked on the lengths before any payload byte
     /// is copied into linear memory.
     #[must_use]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "wasm-bindgen marshals a JS array into an owned Vec"
+    )]
     pub fn call(&mut self, request: &[u8], payloads: Vec<Uint8Array>) -> Vec<Uint8Array> {
         if PANICKED.load(Ordering::SeqCst) {
             return vec![Uint8Array::from(

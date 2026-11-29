@@ -243,8 +243,8 @@ pub fn ffi_call_with_payloads(
             slices.as_ptr(),
             slices.len(),
             &mut out,
-        )
-    };
+        );
+    }
     let response = take_bytes(out.response);
     let mut reply_payloads = Vec::new();
     for index in 0..out.payload_count {

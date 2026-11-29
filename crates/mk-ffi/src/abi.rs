@@ -360,13 +360,13 @@ fn execute_call(
 ) -> mk_bridge::Reply {
     runtime.block_on(async {
         tokio::task::yield_now().await;
-        match bridge.as_mut() {
-            Some(bridge) => bridge.call(request, payloads),
-            None => mk_bridge::Reply {
+        bridge.as_mut().map_or_else(
+            || mk_bridge::Reply {
                 response: encode_error(&BridgeError::Poisoned),
                 payloads: Vec::new(),
             },
-        }
+            |bridge| bridge.call(request, payloads),
+        )
     })
 }
 
@@ -552,9 +552,9 @@ pub unsafe extern "C" fn mk_bridge_open(
 }
 
 /// A `mk_bridge_call` answer with no payloads, for every error path.
-fn error_reply(error: BridgeError) -> mk_bridge::Reply {
+fn error_reply(error: &BridgeError) -> mk_bridge::Reply {
     mk_bridge::Reply {
-        response: encode_error(&error),
+        response: encode_error(error),
         payloads: Vec::new(),
     }
 }
@@ -569,24 +569,24 @@ fn call_reply(
     payload_count: usize,
 ) -> mk_bridge::Reply {
     let Some(engine) = engine else {
-        return error_reply(BridgeError::NotOpen);
+        return error_reply(&BridgeError::NotOpen);
     };
     // Over-count calls are refused before the slice array is ever read.
     if payload_count > MK_MAX_PAYLOADS {
-        return error_reply(BridgeError::InvalidRequest {
+        return error_reply(&BridgeError::InvalidRequest {
             reason: "payload".to_owned(),
         });
     }
     if payload_count > 0 && payloads.is_null() {
-        return error_reply(BridgeError::InvalidRequest {
+        return error_reply(&BridgeError::InvalidRequest {
             reason: "payload".to_owned(),
         });
     }
-    // SAFETY: caller contract — a non-null `payloads` names
-    // `payload_count` readable `MkSlice` entries for the call's duration.
     let slices: &[MkSlice] = if payload_count == 0 {
         &[]
     } else {
+        // SAFETY: caller contract — a non-null `payloads` names
+        // `payload_count` readable `MkSlice` entries for the call's duration.
         unsafe { std::slice::from_raw_parts(payloads, payload_count) }
     };
     if let Some(error) = mk_bridge::payload_bounds_error(slices.iter().map(|slice| slice.len)) {
@@ -597,13 +597,13 @@ fn call_reply(
     }
     let request = match input_slice(ptr, len) {
         Ok(slice) => slice.to_vec(),
-        Err(error) => return error_reply(error),
+        Err(error) => return error_reply(&error),
     };
     let mut copied = Vec::with_capacity(slices.len());
     for slice in slices {
         match input_slice(slice.ptr, slice.len) {
             Ok(bytes) => copied.push(bytes.to_vec()),
-            Err(error) => return error_reply(error),
+            Err(error) => return error_reply(&error),
         }
     }
     match engine.submit_call(|reply| Job::Call {
@@ -612,8 +612,8 @@ fn call_reply(
         reply,
     }) {
         Ok(reply) => reply,
-        Err(Phase::Poisoned) => error_reply(BridgeError::Poisoned),
-        Err(_) => error_reply(BridgeError::Closed),
+        Err(Phase::Poisoned) => error_reply(&BridgeError::Poisoned),
+        Err(_) => error_reply(&BridgeError::Closed),
     }
 }
 
