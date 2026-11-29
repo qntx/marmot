@@ -230,6 +230,18 @@ async fn main() {
         );
     }
 
+    // bridge_payloads: `Input { kind, index, sizes }` bytes — a valid seal
+    // (index 0, one payload), a bad index, and a payload on a payload-less
+    // request.
+    for (name, bytes) in [
+        ("seal-valid", &[0u8, 0, 1, 16][..]),
+        ("seal-bad-index", &[0u8, 1, 1, 16][..]),
+        ("groups-with-payload", &[2u8, 0, 1, 1][..]),
+        ("open-valid", &[1u8, 0, 1, 16][..]),
+    ] {
+        write(&corpus, "bridge_payloads", name, bytes);
+    }
+
     // bridge_config: the canonical config, plus a real encoded durable-row
     // set as `Host::load` input.
     write(
