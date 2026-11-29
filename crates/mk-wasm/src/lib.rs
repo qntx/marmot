@@ -136,13 +136,30 @@ impl MarmotBridge {
         self.inner.open(config)
     }
 
-    /// Dispatch one call envelope; returns the encoded `Response`.
+    /// Dispatch one call envelope with its binary payloads; returns the
+    /// encoded `Response` as element 0 followed by the reply's payloads.
+    /// Payload bounds are checked on the lengths before any payload byte
+    /// is copied into linear memory.
     #[must_use]
-    pub fn call(&mut self, request: &[u8]) -> Vec<u8> {
+    pub fn call(&mut self, request: &[u8], payloads: Vec<Uint8Array>) -> Vec<Uint8Array> {
         if PANICKED.load(Ordering::SeqCst) {
-            return encode_error(&BridgeError::Poisoned);
+            return vec![Uint8Array::from(
+                encode_error(&BridgeError::Poisoned).as_slice(),
+            )];
         }
-        self.inner.call(request)
+        if let Some(error) = mk_bridge::payload_bounds_error(
+            payloads.iter().map(|array| array.byte_length() as usize),
+        ) {
+            return vec![Uint8Array::from(error.as_slice())];
+        }
+        let payloads: Vec<Vec<u8>> = payloads.iter().map(Uint8Array::to_vec).collect();
+        let reply = self.inner.call(request, payloads);
+        let mut out = Vec::with_capacity(reply.payloads.len() + 1);
+        out.push(Uint8Array::from(reply.response.as_slice()));
+        for payload in reply.payloads {
+            out.push(Uint8Array::from(payload.as_slice()));
+        }
+        out
     }
 
     /// Drain queued session events; returns the encoded `DrainResponse`.

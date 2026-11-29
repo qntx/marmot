@@ -9,9 +9,12 @@ export class MarmotBridge {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Dispatch one call envelope; returns the encoded `Response`.
+     * Dispatch one call envelope with its binary payloads; returns the
+     * encoded `Response` as element 0 followed by the reply's payloads.
+     * Payload bounds are checked on the lengths before any payload byte
+     * is copied into linear memory.
      */
-    call(request: Uint8Array | number[]): Uint8Array;
+    call(request: Uint8Array | number[], payloads: Uint8Array[]): Uint8Array[];
     /**
      * Release the session. A no-op once the module has trapped.
      */
@@ -43,7 +46,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_marmotbridge_free: (a: number, b: number) => void;
     readonly install_panic_hook: () => void;
-    readonly marmotbridge_call: (a: number, b: number, c: number) => [number, number];
+    readonly marmotbridge_call: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly marmotbridge_close: (a: number) => void;
     readonly marmotbridge_drain: (a: number) => [number, number];
     readonly marmotbridge_new: (a: any, b: any) => number;
@@ -59,6 +62,7 @@ export interface InitOutput {
     readonly __wbindgen_destroy_closure: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_start: () => void;
 }
 
