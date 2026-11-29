@@ -73,3 +73,34 @@ export type ClientHarness = {
 declare global {
   var __marmotClient: ClientHarness;
 }
+
+/** One `__marmotMedia.run` configuration. */
+export type MediaBenchOptions = {
+  /** Plaintext bytes per attachment. */
+  size: number;
+  /** Where the bridge runs: this realm, or a dedicated Worker with payloads transferred. */
+  backend: "inline" | "worker";
+  /** Drive the bytes-only 0.4 port (the "before" baseline). */
+  legacy: boolean;
+  reps: number;
+};
+
+/** One seal + open measurement: span wall ms, ms inside the backend call, long tasks (ms). */
+export type MediaBenchSample = {
+  sealMs: number;
+  sealBackendMs: number;
+  sealLongTasks: number[];
+  openMs: number;
+  openBackendMs: number;
+  openLongTasks: number[];
+};
+
+/** The `window.__marmotMedia` surface the media harness bundle installs. */
+export type MediaHarness = {
+  init: () => Promise<void>;
+  run: (options: MediaBenchOptions) => Promise<MediaBenchSample[]>;
+};
+
+declare global {
+  var __marmotMedia: MediaHarness;
+}

@@ -276,9 +276,11 @@ Release build. The app runs one mode per launch from
   Android), relaunch, dump the decrypted durable rows, and check the
   prefix/ack/publish invariants.
 - `perf` — the measurement cases in `src/perf.ts` (`kp`, `ingest500`,
-  `add50`, `send`, `memgen`, `memrecv`), one fresh process per case, with
-  device/host metadata, load averages, and process memory sampled around
-  the memory cases.
+  `add50`, `send`, `memgen`, `memrecv`, `media`), one fresh process per
+  case, with device/host metadata, load averages, and process memory
+  sampled around the memory cases. `media` seals and opens 4 MiB and
+  20 MiB attachments and reports each call's span plus the JS thread's
+  largest timer gap inside it.
 
 Prerequisites: the mk-ffi prebuilts (`bun run build:native --ios
 --android`), Xcode + an iOS runtime for the simulator, and for Android the

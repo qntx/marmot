@@ -23,6 +23,8 @@ export type RunParams = {
   reps: number;
   members: number;
   windows: number[];
+  /** Perf `media` case: attachment plaintext sizes in bytes. */
+  sizes: number[];
   timeLimitSec: number;
   source: string | undefined;
 };
@@ -43,6 +45,10 @@ function normalize(fields: Map<string, string>): RunParams | undefined {
     reps: Number(fields.get("reps") ?? "1"),
     members: Number(fields.get("members") ?? "0"),
     windows: (fields.get("windows") ?? "")
+      .split(",")
+      .map((w) => Number(w))
+      .filter((w) => Number.isFinite(w) && w > 0),
+    sizes: (fields.get("sizes") ?? "")
       .split(",")
       .map((w) => Number(w))
       .filter((w) => Number.isFinite(w) && w > 0),
