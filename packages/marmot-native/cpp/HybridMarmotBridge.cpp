@@ -48,7 +48,7 @@ std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> HybridMarmotBridge::open(
   });
 }
 
-std::shared_ptr<Promise<CallReply> HybridMarmotBridge::call(const std::shared_ptr<ArrayBuffer>& request, const std::vector<std::shared_ptr<ArrayBuffer>>& payloads) {
+std::shared_ptr<Promise<CallReply>> HybridMarmotBridge::call(const std::shared_ptr<ArrayBuffer>& request, const std::vector<std::shared_ptr<ArrayBuffer>>& payloads) {
   // JS ArrayBuffers may only be read on the JS thread — copy the request and every payload
   // before going async. The async task captures `self` so the bridge outlives the call.
   auto input = ArrayBuffer::copy(request);
