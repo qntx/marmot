@@ -50,12 +50,14 @@ pub(crate) enum Job {
         /// Per-job reply channel.
         reply: Sender<Vec<u8>>,
     },
-    /// `mk_bridge_call`: the request envelope.
+    /// `mk_bridge_call`: the request envelope and its binary payloads.
     Call {
         /// The request envelope.
         request: Vec<u8>,
+        /// The call's binary payloads.
+        payloads: Vec<Vec<u8>>,
         /// Per-job reply channel.
-        reply: Sender<Vec<u8>>,
+        reply: Sender<mk_bridge::Reply>,
     },
     /// `mk_bridge_drain`.
     Drain {
@@ -77,15 +79,14 @@ pub(crate) enum Job {
 }
 
 impl Job {
-    /// The byte-reply channel of a request job; `None` for `Shutdown`.
+    /// The byte-reply channel of a byte-answer request job; `None` for
+    /// `Shutdown` and `Call` (which answers a [`mk_bridge::Reply`]).
     pub(crate) fn reply_sender(&self) -> Option<Sender<Vec<u8>>> {
         match self {
-            Self::Open { reply, .. } | Self::Call { reply, .. } | Self::Drain { reply } => {
-                Some(reply.clone())
-            }
+            Self::Open { reply, .. } | Self::Drain { reply } => Some(reply.clone()),
             #[cfg(feature = "test-panic")]
             Self::Panic { reply } => Some(reply.clone()),
-            Self::Shutdown { .. } => None,
+            Self::Call { .. } | Self::Shutdown { .. } => None,
         }
     }
 }
@@ -177,6 +178,23 @@ impl Engine {
         &self,
         make: impl FnOnce(Sender<Vec<u8>>) -> Job,
     ) -> Result<Vec<u8>, Phase> {
+        let (reply, wait) = channel();
+        self.dispatch(make(reply), wait)
+    }
+
+    /// [`Self::submit`] for a `mk_bridge_call` job, whose reply carries
+    /// binary payloads next to the response envelope.
+    pub(crate) fn submit_call(
+        &self,
+        make: impl FnOnce(Sender<mk_bridge::Reply>) -> Job,
+    ) -> Result<mk_bridge::Reply, Phase> {
+        let (reply, wait) = channel();
+        self.dispatch(make(reply), wait)
+    }
+
+    /// The shared submit path: queue one job and block on its reply,
+    /// whatever the reply type.
+    fn dispatch<T>(&self, job: Job, wait: Receiver<T>) -> Result<T, Phase> {
         let phase = self.phase();
         if phase != Phase::Running {
             return Err(phase);
@@ -185,8 +203,7 @@ impl Engine {
         let Some(jobs) = guard.as_ref() else {
             return Err(Phase::Closed);
         };
-        let (reply, wait) = channel();
-        if jobs.send(make(reply)).is_err() {
+        if jobs.send(job).is_err() {
             self.poison();
             return Err(Phase::Poisoned);
         }

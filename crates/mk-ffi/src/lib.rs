@@ -29,8 +29,8 @@ mod engine;
 #[cfg(feature = "test-panic")]
 pub use abi::mk_bridge_test_panic;
 pub use abi::{
-    MkBridge, MkBytes, MkHostVtable, mk_bridge_call, mk_bridge_close, mk_bridge_drain,
-    mk_bridge_free, mk_bridge_new, mk_bridge_open, mk_bytes_free,
+    MK_MAX_PAYLOADS, MkBridge, MkBytes, MkHostVtable, MkReply, MkSlice, mk_bridge_call,
+    mk_bridge_close, mk_bridge_drain, mk_bridge_free, mk_bridge_new, mk_bridge_open, mk_bytes_free,
 };
 
 // Dev-dependencies serve only the integration tests; binding them under

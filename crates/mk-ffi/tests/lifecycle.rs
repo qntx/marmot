@@ -51,8 +51,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use marmot_ffi::{
-    MkBytes, mk_bridge_call, mk_bridge_close, mk_bridge_drain, mk_bridge_free, mk_bridge_new,
-    mk_bridge_open,
+    MkBytes, mk_bridge_close, mk_bridge_drain, mk_bridge_free, mk_bridge_new, mk_bridge_open,
 };
 use mk_bridge::protocol::*;
 use support::*;
@@ -79,8 +78,7 @@ fn use_after_close_answers_closed() {
         &Request::Groups(NoArgs {}),
     );
     unsafe {
-        mk_bridge_call(handle, envelope.as_ptr(), envelope.len(), &mut out);
-        assert_eq!(error_kind_of(&take_bytes(out)), "closed");
+        assert_eq!(error_kind_of(&ffi_call(handle, &envelope)), "closed");
         mk_bridge_open(handle, envelope.as_ptr(), envelope.len(), &mut out);
         assert_eq!(error_kind_of(&take_bytes(out)), "closed");
         mk_bridge_drain(handle, &mut out);
@@ -113,8 +111,7 @@ fn calls_on_a_freed_handle_answer_not_open() {
         &Request::Groups(NoArgs {}),
     );
     unsafe {
-        mk_bridge_call(handle, envelope.as_ptr(), envelope.len(), &mut out);
-        assert_eq!(error_kind_of(&take_bytes(out)), "not_open");
+        assert_eq!(error_kind_of(&ffi_call(handle, &envelope)), "not_open");
         mk_bridge_open(handle, envelope.as_ptr(), envelope.len(), &mut out);
         assert_eq!(error_kind_of(&take_bytes(out)), "not_open");
         mk_bridge_drain(handle, &mut out);
@@ -157,8 +154,7 @@ fn unknown_handle_answers_not_open() {
     );
     let handle = usize::MAX as *mut marmot_ffi::MkBridge;
     unsafe {
-        mk_bridge_call(handle, envelope.as_ptr(), envelope.len(), &mut out);
-        assert_eq!(error_kind_of(&take_bytes(out)), "not_open");
+        assert_eq!(error_kind_of(&ffi_call(handle, &envelope)), "not_open");
         mk_bridge_close(handle);
         mk_bridge_free(handle);
     }

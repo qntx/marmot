@@ -50,8 +50,8 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 use marmot_ffi::{
-    MkBridge, MkBytes, MkHostVtable, mk_bridge_call, mk_bridge_close, mk_bridge_drain,
-    mk_bridge_free, mk_bridge_new, mk_bridge_open, mk_bytes_free,
+    MK_MAX_PAYLOADS, MkBridge, MkBytes, MkHostVtable, MkReply, MkSlice, mk_bridge_call,
+    mk_bridge_close, mk_bridge_drain, mk_bridge_free, mk_bridge_new, mk_bridge_open, mk_bytes_free,
 };
 use mk_bridge::protocol::*;
 use mk_bridge::{Bridge, Host, HostError, Row, encode_rows};
@@ -204,14 +204,53 @@ pub fn empty_vtable() -> MkHostVtable {
     }
 }
 
-/// Call `mk_bridge_call`; return the owned response bytes.
+/// Call `mk_bridge_call` with no payloads; return the owned response
+/// bytes.
 pub fn ffi_call(handle: *mut MkBridge, bytes: &[u8]) -> Vec<u8> {
-    let mut out = MkBytes {
-        ptr: std::ptr::null_mut(),
-        len: 0,
+    ffi_call_with_payloads(handle, bytes, &[]).0
+}
+
+/// Call `mk_bridge_call`; return the owned response bytes plus the
+/// reply's payload byte strings.
+pub fn ffi_call_with_payloads(
+    handle: *mut MkBridge,
+    bytes: &[u8],
+    payloads: &[&[u8]],
+) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let slices: Vec<MkSlice> = payloads
+        .iter()
+        .map(|payload| MkSlice {
+            ptr: payload.as_ptr(),
+            len: payload.len(),
+        })
+        .collect();
+    let mut out = MkReply {
+        response: MkBytes {
+            ptr: std::ptr::null_mut(),
+            len: 0,
+        },
+        payload_count: 0,
+        payloads: [MkBytes {
+            ptr: std::ptr::null_mut(),
+            len: 0,
+        }; MK_MAX_PAYLOADS],
     };
-    unsafe { mk_bridge_call(handle, bytes.as_ptr(), bytes.len(), &mut out) };
-    take_bytes(out)
+    unsafe {
+        mk_bridge_call(
+            handle,
+            bytes.as_ptr(),
+            bytes.len(),
+            slices.as_ptr(),
+            slices.len(),
+            &mut out,
+        )
+    };
+    let response = take_bytes(out.response);
+    let mut reply_payloads = Vec::new();
+    for index in 0..out.payload_count {
+        reply_payloads.push(take_bytes(out.payloads[index]));
+    }
+    (response, reply_payloads)
 }
 
 /// Call `mk_bridge_open`; return the owned response bytes.
@@ -823,7 +862,8 @@ impl SessionDriver for DirectMember {
             request: serde_json::to_value(&request).expect("request encodes"),
         })
         .expect("envelope encodes");
-        serde_json::from_slice(&self.bridge.call(&envelope)).expect("response decodes")
+        serde_json::from_slice(&self.bridge.call(&envelope, Vec::new()).response)
+            .expect("response decodes")
     }
 
     fn config(&self) -> Vec<u8> {
