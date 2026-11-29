@@ -4,7 +4,7 @@ import { utf8Encode } from "@qntx/marmot/backend";
 import type { BridgeHost } from "@qntx/marmot/backend";
 
 import { bindMarmotNative } from "../src/bind.ts";
-import type { MarmotBridge, MarmotNative } from "../src/specs/marmot-native.nitro.ts";
+import type { CallReply, MarmotBridge, MarmotNative } from "../src/specs/marmot-native.nitro.ts";
 
 const POISONED = utf8Encode('{"type":"error","error":{"kind":"poisoned"}}');
 
@@ -15,7 +15,7 @@ type Created = {
 
 type BridgeScript = {
   open?: (config: ArrayBuffer) => ArrayBuffer | Error;
-  call?: (request: ArrayBuffer) => ArrayBuffer | Error;
+  call?: (request: ArrayBuffer, payloads: ArrayBuffer[]) => CallReply | Error;
   drain?: () => ArrayBuffer | Error;
   close?: () => Error | undefined;
 };
@@ -51,9 +51,9 @@ function fakeNative(script: BridgeScript): { native: MarmotNative; created: Crea
           }
           return out;
         },
-        call: async (request) => {
+        call: async (request, payloads) => {
           await Promise.resolve();
-          const out = script.call?.(request) ?? request;
+          const out = script.call?.(request, payloads) ?? { response: request, payloads: [] };
           if (out instanceof Error) {
             throw out;
           }
@@ -161,12 +161,17 @@ describe("bindMarmotNative", () => {
   test("open/call/drain resolve the native ArrayBuffers as Uint8Array", async () => {
     const { native } = fakeNative({
       open: () => Uint8Array.of(10, 11).buffer,
-      call: () => Uint8Array.of(12, 13).buffer,
+      call: () => ({
+        response: Uint8Array.of(12, 13).buffer,
+        payloads: [Uint8Array.of(14).buffer],
+      }),
       drain: () => Uint8Array.of(14, 15).buffer,
     });
     const handle = bindMarmotNative(native).create(fakeHost(Uint8Array.of(0)).host);
     expect([...(await handle.open(Uint8Array.of(1)))]).toStrictEqual([10, 11]);
-    expect([...(await handle.call(Uint8Array.of(2)))]).toStrictEqual([12, 13]);
+    const reply = await handle.call(Uint8Array.of(2), []);
+    expect([...reply.response]).toStrictEqual([12, 13]);
+    expect(reply.payloads.map((p) => [...p])).toStrictEqual([[14]]);
     expect([...(await handle.drain())]).toStrictEqual([14, 15]);
   });
 
@@ -175,12 +180,12 @@ describe("bindMarmotNative", () => {
     const { native } = fakeNative({
       call: (request) => {
         seen = bytes(request);
-        return request;
+        return { response: request, payloads: [] };
       },
     });
     const handle = bindMarmotNative(native).create(fakeHost(Uint8Array.of(0)).host);
     const big = Uint8Array.of(9, 5, 6, 9);
-    await handle.call(big.subarray(1, 3));
+    await handle.call(big.subarray(1, 3), []);
     expect(seen).toStrictEqual([5, 6]);
   });
 
@@ -197,10 +202,16 @@ describe("bindMarmotNative", () => {
     const { host } = fakeHost(Uint8Array.of(0));
     const first = backend.create(host);
     const second = backend.create(host);
-    await expect(first.call(Uint8Array.of(1))).resolves.toStrictEqual(POISONED);
+    await expect(first.call(Uint8Array.of(1), [])).resolves.toStrictEqual({
+      response: POISONED,
+      payloads: [],
+    });
     await expect(first.open(Uint8Array.of(1))).resolves.toStrictEqual(POISONED);
     await expect(first.drain()).resolves.toStrictEqual(POISONED);
-    await expect(second.call(Uint8Array.of(1))).resolves.toStrictEqual(POISONED);
+    await expect(second.call(Uint8Array.of(1), [])).resolves.toStrictEqual({
+      response: POISONED,
+      payloads: [],
+    });
   });
 
   test("close resolves on a poisoned backend and swallows native failure once", async () => {
@@ -209,11 +220,14 @@ describe("bindMarmotNative", () => {
       close: () => new Error("close failed"),
     });
     const handle = bindMarmotNative(native).create(fakeHost(Uint8Array.of(0)).host);
-    await handle.call(Uint8Array.of(1));
+    await handle.call(Uint8Array.of(1), []);
     await handle.close();
     const { native: healthy } = fakeNative({ close: () => new Error("close failed") });
     const other = bindMarmotNative(healthy).create(fakeHost(Uint8Array.of(0)).host);
     await other.close();
-    await expect(other.call(Uint8Array.of(1))).resolves.toStrictEqual(POISONED);
+    await expect(other.call(Uint8Array.of(1), [])).resolves.toStrictEqual({
+      response: POISONED,
+      payloads: [],
+    });
   });
 });

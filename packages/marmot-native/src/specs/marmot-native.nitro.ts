@@ -6,9 +6,15 @@ import type { HybridObject } from "react-native-nitro-modules";
  * engine thread delivers every `commit` before the ABI call that produced it returns, so JS sees
  * commits in seq order ahead of each call's promise.
  */
+/** The answer to one `call`: the encoded response envelope plus the reply's binary payloads. */
+export interface CallReply {
+  response: ArrayBuffer;
+  payloads: ArrayBuffer[];
+}
+
 export interface MarmotBridge extends HybridObject<{ ios: "c++"; android: "c++" }> {
   open(config: ArrayBuffer): Promise<ArrayBuffer>;
-  call(request: ArrayBuffer): Promise<ArrayBuffer>;
+  call(request: ArrayBuffer, payloads: ArrayBuffer[]): Promise<CallReply>;
   drain(): Promise<ArrayBuffer>;
   close(): Promise<void>;
 }

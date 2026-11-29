@@ -13,10 +13,13 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
-
+// Forward declaration of `CallReply` to properly resolve imports.
+namespace margelo::nitro::marmotnative { struct CallReply; }
 
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
+#include "CallReply.hpp"
+#include <vector>
 
 namespace margelo::nitro::marmotnative {
 
@@ -50,7 +53,7 @@ namespace margelo::nitro::marmotnative {
     public:
       // Methods
       virtual std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> open(const std::shared_ptr<ArrayBuffer>& config) = 0;
-      virtual std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> call(const std::shared_ptr<ArrayBuffer>& request) = 0;
+      virtual std::shared_ptr<Promise<CallReply>> call(const std::shared_ptr<ArrayBuffer>& request, const std::vector<std::shared_ptr<ArrayBuffer>>& payloads) = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> drain() = 0;
       virtual std::shared_ptr<Promise<void>> close() = 0;
 
