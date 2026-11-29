@@ -1,0 +1,97 @@
+{
+ "limits": {
+  "max_payloads": 8,
+  "max_payload_bytes": 67108864
+ },
+ "cases": [
+  {
+   "name": "out_of_range",
+   "request": {
+    "type": "seal_attachment",
+    "group": "dead",
+    "attachment": {
+     "plaintext": 1,
+     "media_type": "image/png",
+     "filename": "a.png",
+     "dim": null,
+     "thumbhash": null
+    }
+   },
+   "payload_lengths": [
+    3
+   ],
+   "error": {
+    "kind": "invalid_request",
+    "reason": "payload"
+   }
+  },
+  {
+   "name": "unreferenced",
+   "request": {
+    "type": "seal_attachment",
+    "group": "dead",
+    "attachment": {
+     "plaintext": 0,
+     "media_type": "image/png",
+     "filename": "a.png",
+     "dim": null,
+     "thumbhash": null
+    }
+   },
+   "payload_lengths": [
+    3,
+    2
+   ],
+   "error": {
+    "kind": "invalid_request",
+    "reason": "payload"
+   }
+  },
+  {
+   "name": "payload_on_payloadless_request",
+   "request": {
+    "type": "groups"
+   },
+   "payload_lengths": [
+    1
+   ],
+   "error": {
+    "kind": "invalid_request",
+    "reason": "payload"
+   }
+  },
+  {
+   "name": "too_many",
+   "request": {
+    "type": "groups"
+   },
+   "payload_lengths": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "error": {
+    "kind": "invalid_request",
+    "reason": "payload"
+   }
+  },
+  {
+   "name": "too_large",
+   "request": {
+    "type": "groups"
+   },
+   "payload_lengths": [
+    67108865
+   ],
+   "error": {
+    "kind": "too_large"
+   }
+  }
+ ]
+}

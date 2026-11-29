@@ -6,6 +6,7 @@
 //! variant without a vector fails here.
 
 #![allow(
+    clippy::cast_possible_truncation,
     clippy::missing_docs_in_private_items,
     clippy::unwrap_used,
     clippy::expect_used,
@@ -24,6 +25,8 @@
     clippy::future_not_send,
     reason = "test code"
 )]
+mod support;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -31,10 +34,12 @@ use dhat as _;
 use hex as _;
 use mk_bridge::BridgeError;
 use mk_bridge::protocol::*;
+use mk_bridge::{MAX_PAYLOAD_BYTES, MAX_PAYLOADS, payload_bounds_error};
 use mk_core as _;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use support::Member;
 use thiserror as _;
 use tokio as _;
 use tracing as _;
@@ -328,5 +333,82 @@ fn record_only_snapshot_encoding() {
         );
         let decoded: GroupSnapshot = serde_json::from_value(expected).expect("snapshot decodes");
         assert_eq!(decoded, snapshot, "{access:?} snapshot round-trips");
+    }
+}
+
+/// The payload-protocol vector: `limits` must equal the crate constants,
+/// and every case must produce its encoded error — through
+/// `payload_bounds_error` on the lengths alone for the bounds cases, and
+/// through `Bridge::call` on an opened bridge otherwise.
+#[tokio::test]
+async fn payload_cases() {
+    let text = std::fs::read_to_string(vector_dir().join("payloads.json")).expect("payloads.json");
+    let doc: Value = serde_json::from_str(&text).expect("payloads.json is JSON");
+    let limits = doc.get("limits").expect("limits");
+    assert_eq!(
+        limits.get("max_payloads").and_then(Value::as_u64),
+        Some(MAX_PAYLOADS as u64),
+        "max_payloads matches the crate constant"
+    );
+    assert_eq!(
+        limits.get("max_payload_bytes").and_then(Value::as_u64),
+        Some(MAX_PAYLOAD_BYTES as u64),
+        "max_payload_bytes matches the crate constant"
+    );
+    for case in doc.get("cases").and_then(Value::as_array).expect("cases") {
+        let name = case.get("name").and_then(Value::as_str).expect("name");
+        let lengths: Vec<usize> = case
+            .get("payload_lengths")
+            .and_then(Value::as_array)
+            .expect("payload_lengths")
+            .iter()
+            .map(|length| length.as_u64().expect("length") as usize)
+            .collect();
+        let expected = case.get("error").expect("error");
+        let expected_kind = expected.get("kind").and_then(Value::as_str).expect("kind");
+        let expected_reason = expected.get("reason").and_then(Value::as_str);
+        let check = |response: Value, via: &str| {
+            let error = response
+                .get("error")
+                .unwrap_or_else(|| panic!("{name}: error envelope via {via}: {response}"));
+            assert_eq!(
+                error.get("kind").and_then(Value::as_str),
+                Some(expected_kind),
+                "{name}: kind via {via}"
+            );
+            if let Some(reason) = expected_reason {
+                assert_eq!(
+                    error.get("reason").and_then(Value::as_str),
+                    Some(reason),
+                    "{name}: reason via {via}"
+                );
+            }
+        };
+        let total: usize = lengths.iter().sum();
+        if total > MAX_PAYLOAD_BYTES {
+            // Oversized: the bounds check answers from the lengths alone,
+            // never allocating the payloads.
+            let encoded = payload_bounds_error(lengths).expect("bounds error");
+            let response: Value = serde_json::from_slice(&encoded).expect("error decodes");
+            check(response, "bounds");
+            continue;
+        }
+        let payloads: Vec<Vec<u8>> = lengths.iter().map(|length| vec![0u8; *length]).collect();
+        let mut member = Member::new();
+        member.open().await;
+        let bytes = support::call_envelope(
+            Time {
+                unix_ms: member.unix_ms,
+                monotonic_ms: member.mono_ms,
+            },
+            case.get("request").expect("request").clone(),
+        );
+        let reply = member.bridge.call(&bytes, payloads);
+        let response: Value = serde_json::from_slice(&reply.response).expect("response decodes");
+        assert!(
+            reply.payloads.is_empty(),
+            "{name}: error replies carry no payloads"
+        );
+        check(response, "bridge");
     }
 }

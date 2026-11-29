@@ -11,6 +11,16 @@ always present (`null` when absent). Data-carrying enums are internally
 tagged `"type"` (the error enum uses `"kind"`), fieldless enums are plain
 `snake_case` strings.
 
+Bulk byte fields are payload references: a JSON number indexing the call's
+or the reply's binary payload list. Exactly four fields are references —
+`seal_attachment`'s `attachment.plaintext`, `open_attachment`'s
+`ciphertext`, `sealed_attachment`'s `ciphertext` and `attachment`'s
+`plaintext` — every other byte field stays hex. A call carries at most 8
+payloads whose sizes sum to at most 67108864 bytes (64 MiB); every request
+payload is referenced exactly once, and a request type without payload
+fields carries none. `payloads.json` documents the limits and the error
+cases (`invalid_request`/`"payload"`, `too_large`).
+
 | File | Type |
 | --- | --- |
 | `request.json` | `Request` |
@@ -37,6 +47,7 @@ tagged `"type"` (the error enum uses `"kind"`), fieldless enums are plain
 | `attachment_result.json` | `AttachmentResult` |
 | `config.json` | `Config` |
 | `call.json` | `CallEnvelope` |
+| `payloads.json` | payload limits and error cases |
 
 `crates/mk-bridge/tests/vectors.rs` decodes every entry, re-encodes it,
 asserts `serde_json::Value` equality, checks the key equals the decoded

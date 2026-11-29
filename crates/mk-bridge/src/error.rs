@@ -29,6 +29,8 @@ pub(crate) mod invalid_reason {
     pub(crate) const NUMBER: &str = "number";
     /// A value is outside its domain (variant, enum, typed reply).
     pub(crate) const VALUE: &str = "value";
+    /// A payload reference or the payload list itself is invalid.
+    pub(crate) const PAYLOAD: &str = "payload";
 }
 
 /// One error a bridge response can carry. `#[non_exhaustive]`: the wire
@@ -38,7 +40,8 @@ pub(crate) mod invalid_reason {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BridgeError {
     /// The request bytes could not be decoded; `reason` is one of
-    /// `"utf8"`, `"json"`, `"shape"`, `"hex"`, `"number"`, `"value"`.
+    /// `"utf8"`, `"json"`, `"shape"`, `"hex"`, `"number"`, `"value"`,
+    /// `"payload"`.
     InvalidRequest {
         /// Fixed reason label.
         reason: String,

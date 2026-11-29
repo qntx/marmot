@@ -59,9 +59,13 @@ fn media_component() -> ComponentUpdate {
     }
 }
 
+fn attachment_plaintext() -> Vec<u8> {
+    vec![0x70, 0x69, 0x63]
+}
+
 fn attachment_input() -> AttachmentInput {
     AttachmentInput {
-        plaintext: vec![0x70, 0x69, 0x63],
+        plaintext: Payload(0),
         media_type: "image/png".to_owned(),
         filename: "pic.png".to_owned(),
         dim: None,
@@ -279,16 +283,21 @@ async fn every_request_variant() {
     a.publish(&mut relay).await;
 
     // Media: seal, send, open through the bridge handle table.
-    let sealed = a
-        .call(Request::SealAttachment(SealAttachmentRequest {
-            group: group.clone(),
-            attachment: attachment_input(),
-        }))
+    let (sealed, sealed_payloads) = a
+        .call_with_payloads(
+            Request::SealAttachment(SealAttachmentRequest {
+                group: group.clone(),
+                attachment: attachment_input(),
+            }),
+            vec![attachment_plaintext()],
+        )
         .await;
     mark!("seal_attachment", &sealed);
     let OpResult::SealedAttachment(sealed) = ok_result(sealed) else {
         panic!("seal_attachment");
     };
+    assert_eq!(sealed.ciphertext, Payload(0));
+    let sealed_ciphertext = sealed_payloads.into_iter().next().expect("sealed payload");
     mark!(
         "send_media",
         &a.call(Request::SendMedia(SendMediaRequest {
@@ -304,11 +313,14 @@ async fn every_request_variant() {
     );
     a.publish(&mut relay).await;
 
-    let spare = a
-        .call(Request::SealAttachment(SealAttachmentRequest {
-            group: group.clone(),
-            attachment: attachment_input(),
-        }))
+    let (spare, _) = a
+        .call_with_payloads(
+            Request::SealAttachment(SealAttachmentRequest {
+                group: group.clone(),
+                attachment: attachment_input(),
+            }),
+            vec![attachment_plaintext()],
+        )
         .await;
     let OpResult::SealedAttachment(spare) = ok_result(spare) else {
         panic!("seal for discard");
@@ -341,19 +353,26 @@ async fn every_request_variant() {
             let AttachmentResult::Ok { reference } = attachment else {
                 continue;
             };
-            let response = b
-                .call(Request::OpenAttachment(OpenAttachmentRequest {
-                    group: group.clone(),
-                    message: message.transport_id,
-                    reference: reference.clone(),
-                    ciphertext: sealed.ciphertext.clone(),
-                }))
+            let (response, open_payloads) = b
+                .call_with_payloads(
+                    Request::OpenAttachment(OpenAttachmentRequest {
+                        group: group.clone(),
+                        message: message.transport_id,
+                        reference: reference.clone(),
+                        ciphertext: Payload(0),
+                    }),
+                    vec![sealed_ciphertext.clone()],
+                )
                 .await;
             mark!("open_attachment", &response);
             let OpResult::Attachment(data) = ok_result(response) else {
                 panic!("open_attachment");
             };
-            assert_eq!(data.plaintext, attachment_input().plaintext);
+            assert_eq!(data.plaintext, Payload(0));
+            assert_eq!(
+                open_payloads.into_iter().next().expect("plaintext payload"),
+                attachment_plaintext()
+            );
             opened = true;
         }
     }
@@ -2616,17 +2635,20 @@ async fn bridge_debug_redacts_pending_data() {
     let OpResult::GroupCreated(created) = ok_result(response) else {
         panic!("create_group");
     };
-    let sealed = a
-        .call(Request::SealAttachment(SealAttachmentRequest {
-            group: created.group.id,
-            attachment: AttachmentInput {
-                plaintext: vec![0x70, 0x69, 0x63],
-                media_type: "image/png".to_owned(),
-                filename: "debug-leak-probe.png".to_owned(),
-                dim: None,
-                thumbhash: None,
-            },
-        }))
+    let (sealed, _) = a
+        .call_with_payloads(
+            Request::SealAttachment(SealAttachmentRequest {
+                group: created.group.id,
+                attachment: AttachmentInput {
+                    plaintext: Payload(0),
+                    media_type: "image/png".to_owned(),
+                    filename: "debug-leak-probe.png".to_owned(),
+                    dim: None,
+                    thumbhash: None,
+                },
+            }),
+            vec![vec![0x70, 0x69, 0x63]],
+        )
         .await;
     assert!(matches!(sealed, Response::Ok { .. }), "seal: {sealed:?}");
     let debug = format!("{:?}", a.bridge);

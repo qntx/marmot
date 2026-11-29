@@ -362,13 +362,20 @@ fn roles_mask(roles: core::agent_stream::StreamRoles) -> u8 {
         | u8::from(roles.contains(core::agent_stream::StreamRoles::FANOUT)) << 2
 }
 
-/// One attachment to seal: plaintext plus `imeta` metadata.
+/// A reference to one of the call's (or reply's) binary payloads by
+/// index. Bulk byte fields are carried as payloads, never hex-encoded in
+/// the envelope; on the wire this is a plain JSON number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Payload(pub u32);
+
+/// One attachment to seal: plaintext payload reference plus `imeta`
+/// metadata.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentInput {
-    /// The file bytes to encrypt, hex.
-    #[serde(with = "hex_bytes")]
-    pub plaintext: Vec<u8>,
+    /// Index of the payload holding the file bytes to encrypt.
+    pub plaintext: Payload,
     /// The media type; canonicalized before sealing.
     pub media_type: String,
     /// The filename (1..=255 UTF-8 bytes, no NUL).
@@ -379,14 +386,17 @@ pub struct AttachmentInput {
     pub thumbhash: Option<String>,
 }
 
-impl From<AttachmentInput> for core::AttachmentInput {
-    fn from(input: AttachmentInput) -> Self {
-        Self {
-            plaintext: input.plaintext,
-            media_type: input.media_type,
-            filename: input.filename,
-            dim: input.dim,
-            thumbhash: input.thumbhash,
+impl AttachmentInput {
+    /// Build the engine input with the resolved plaintext payload (moved,
+    /// no copy).
+    #[must_use]
+    pub fn into_core(self, plaintext: Vec<u8>) -> core::AttachmentInput {
+        core::AttachmentInput {
+            plaintext,
+            media_type: self.media_type,
+            filename: self.filename,
+            dim: self.dim,
+            thumbhash: self.thumbhash,
         }
     }
 }

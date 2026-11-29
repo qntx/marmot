@@ -1,6 +1,6 @@
 {
  "attachment": {
-  "plaintext": "01",
+  "plaintext": 0,
   "type": "attachment"
  },
  "awaiting_durability": {
@@ -252,7 +252,7 @@
   "type": "rejoin_offers"
  },
  "sealed_attachment": {
-  "ciphertext": "99",
+  "ciphertext": 0,
   "ciphertext_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "handle": 1,
   "type": "sealed_attachment"

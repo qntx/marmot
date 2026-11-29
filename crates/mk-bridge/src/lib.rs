@@ -35,10 +35,12 @@ pub mod protocol;
 mod rows;
 mod signer;
 
-pub use bridge::Bridge;
+pub use bridge::{Bridge, Reply};
 pub use error::{BridgeError, encode_error};
 pub use host::{Host, HostError};
-pub use protocol::{MAX_REQUEST_BYTES, PROTOCOL_VERSION};
+pub use protocol::{
+    MAX_PAYLOAD_BYTES, MAX_PAYLOADS, MAX_REQUEST_BYTES, PROTOCOL_VERSION, payload_bounds_error,
+};
 pub use rows::{Row, RowsError, decode_rows, encode_rows};
 
 #[cfg(test)]
