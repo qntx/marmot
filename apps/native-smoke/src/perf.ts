@@ -14,7 +14,7 @@ import type { GroupSnapshot, NostrEvent, SendOutcome, Signer } from "@qntx/marmo
 import type { KvDriver } from "@qntx/marmot/storage";
 import { localLocks, sqliteKv } from "@qntx/marmot/storage";
 import { fakeRelay, manualClock, memoryKv } from "@qntx/marmot/testing";
-import type { FakeRelay, ManualClock } from "@qntx/marmot/testing";
+import type { FakeRelayNetwork, ManualClock } from "@qntx/marmot/testing";
 import { load } from "@qntx/marmot-native";
 
 import { hexToBytes } from "./b64.ts";
@@ -90,7 +90,7 @@ function timedSigner(secret?: Uint8Array): { signer: Signer; spentMs: () => numb
 }
 
 class Bench {
-  readonly relay: FakeRelay = fakeRelay();
+  readonly relay: FakeRelayNetwork = fakeRelay();
   private readonly backend = load();
   private readonly cipher = chachaCipher(crypto.getRandomValues(new Uint8Array(32)));
   private readonly lock = localLocks();
@@ -123,6 +123,7 @@ class Bench {
 
   /** The host delivery loop: publish everything gated, drain the sender's events. */
   async publish(member: Member): Promise<number> {
+    const port = this.relay.port(member.name);
     let published = 0;
     for (let pass = 0; pass < 64; pass += 1) {
       await member.engine.whenDurable();
@@ -131,7 +132,10 @@ class Bench {
         break;
       }
       for (const item of items) {
-        await member.engine.reportPublish(item.id, this.relay.publish(item));
+        const results = await Promise.all(
+          item.relays.map(async (relay) => ({ relay, status: await port.publish(relay, item.event) })),
+        );
+        await member.engine.reportPublish(item.id, results);
         published += 1;
       }
     }
