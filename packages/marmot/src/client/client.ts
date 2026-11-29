@@ -604,7 +604,8 @@ export class MarmotClient {
 
   /**
    * Seal in the pump, upload outside it, send back in it. An upload failure discards every sealed
-   * handle before rejecting `upload_failed`.
+   * handle before rejecting `upload_failed`. Each attachment's plaintext buffer is handed to the
+   * backend at seal time and may be detached — callers must not reuse it.
    */
   async sendMedia(group: string, media: MediaInput, upload: UploadPort): Promise<SentMessage> {
     const sealed = await this.op(async (engine) =>
@@ -625,6 +626,7 @@ export class MarmotClient {
     }
   }
 
+  /** The ciphertext buffer is handed to the backend and may be detached. */
   async openAttachment(
     group: string,
     message: string,

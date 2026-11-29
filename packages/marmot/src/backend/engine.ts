@@ -290,9 +290,8 @@ export class Engine {
       return;
     }
     try {
-      const response = decodeResponse(
-        await handle.call(encodeCall(this.clock.now(), { type: "ack_durable", seq })),
-      );
+      const call = encodeCall(this.clock.now(), { type: "ack_durable", seq });
+      const response = decodeResponse(await handle.call(call.bytes, call.payloads));
       if (response.type !== "ok" || response.result.type !== "done") {
         this.markFailed();
       }
@@ -337,7 +336,8 @@ export class Engine {
     if (handle === undefined) {
       throw this.failed ?? CLOSED;
     }
-    let response = decodeResponse(await handle.call(encodeCall(this.clock.now(), request)));
+    let encoded = encodeCall(this.clock.now(), request);
+    let response = decodeResponse(await handle.call(encoded.bytes, encoded.payloads));
     while (response.type === "signer_pending") {
       const replies: SignerReply[] = [];
       for (const pending of response.requests) {
@@ -348,9 +348,10 @@ export class Engine {
           throw this.failed;
         }
       }
+      encoded = encodeCall(this.clock.now(), { type: "signer_reply", replies });
       response = decodeResponse(
         // oxlint-disable-next-line no-await-in-loop
-        await handle.call(encodeCall(this.clock.now(), { type: "signer_reply", replies })),
+        await handle.call(encoded.bytes, encoded.payloads),
       );
     }
     if (response.type === "error") {
@@ -641,7 +642,10 @@ export class Engine {
     );
   }
 
-  /** Encrypt an attachment and pin it to the current media epoch. */
+  /**
+   * Encrypt an attachment and pin it to the current media epoch. The plaintext buffer is handed to
+   * the backend as a binary payload and may be detached — callers must not reuse it.
+   */
   async sealAttachment(
     group: string,
     attachment: AttachmentInput,
@@ -676,7 +680,10 @@ export class Engine {
     );
   }
 
-  /** Decrypt a media attachment reference. */
+  /**
+   * Decrypt a media attachment reference. The ciphertext buffer is handed to the backend as a
+   * binary payload and may be detached — callers must not reuse it.
+   */
   async openAttachment(
     group: string,
     message: string,

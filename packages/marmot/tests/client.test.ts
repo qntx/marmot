@@ -3,12 +3,11 @@ import { describe, expect, test } from "vite-plus/test";
 import { finalizeEvent, Keys } from "@qntx/nostr";
 
 import {
-  decodeCallValue,
+  decodeCall,
   encodeDrainResponse,
   encodeOpenResponse,
   encodeResponse,
 } from "../src/backend/codec.ts";
-import type { Json } from "../src/backend/codec.ts";
 import { SignerRefusedError } from "../src/backend/engine.ts";
 import type { Signer } from "../src/backend/engine.ts";
 import { encodeKvBatch } from "../src/backend/kv.ts";
@@ -27,7 +26,7 @@ import type {
   Semantics,
   WireError,
 } from "../src/backend/protocol.ts";
-import { utf8Decode, utf8Encode } from "../src/backend/utf8.ts";
+import { utf8Encode } from "../src/backend/utf8.ts";
 import { MarmotClient } from "../src/client/client.ts";
 import { MarmotError } from "../src/client/errors.ts";
 import { COMMIT_SIZE_FLOOR_BYTES, MAX_TRACKED_COMMITS } from "../src/client/pump.ts";
@@ -186,9 +185,9 @@ function scriptedBackend(script: Script): {
             JSON.stringify(encodeOpenResponse({ type: "ready", account: ACCOUNT })),
           );
         },
-        call: async (bytes) => {
+        call: async (bytes, payloads) => {
           await Promise.resolve();
-          const { request } = decodeCallValue(JSON.parse(utf8Decode(bytes)) as Json);
+          const { request } = decodeCall(bytes, payloads);
           script.calls.push(request);
           const injected = script.errors[request.type];
           const response: BridgeResponse =
@@ -319,7 +318,7 @@ function scriptedBackend(script: Script): {
               }),
             );
           }
-          return utf8Encode(JSON.stringify(encodeResponse(response)));
+          return encodeResponse(response);
         },
         drain: async () => {
           await Promise.resolve();
