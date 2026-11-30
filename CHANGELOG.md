@@ -11,6 +11,46 @@ npm trusted publishing (OIDC).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+### Changed (BREAKING)
+
+- Bridge protocol 12 (was 11): typed group moderation crosses the bridge
+  — the `report`/`dismiss_reports` requests and the `report`/
+  `report_dismissed` semantics kinds are canonical protocol, covered by
+  vectors under `vectors/bridge`. A host built for protocol 11 is refused
+  at open with a protocol-version mismatch (#71).
+
+### Added
+
+- Typed group moderation (#71): `MarmotClient.report(group, target,
+  category, reason?)` files a kind-1984 report on an application event
+  inside the group and `MarmotClient.dismissReports(group, reports,
+  reason?)` answers with a kind-1985 dismissal. Reports and dismissal
+  references resolve against the same-group delivered index including
+  out-of-order arrival, receivers enforce source-epoch moderation
+  authority, reports stay group-internal, and delivered messages surface
+  the `report`/`report_dismissed` semantics kinds.
+- `@qntx/marmot-wasm/worker`: a dedicated module-worker entry that runs
+  the bridge off the main thread, paired with `workerBackend(worker,
+  options?)` on the main entry (#72). The host constructs the Worker and
+  owns `terminate()`; request payloads and the `host.load()` rows are
+  transferred, commits reach `host.commit` in order ahead of the
+  settlement of the producing call, and a worker error, a worker-side
+  exception or a reply for an unknown seq poisons the backend exactly
+  like the inline backend. A protocol revision checked in both directions
+  at init fails fast when a stale cached worker script meets a newer
+  page.
+
+### Fixed
+
+- The native smoke kill loop publishes through the relay port (#70).
+
+### Dependencies
+
+- zeroize 1.9.2 (#63, #64).
+- EmbarkStudios/cargo-deny-action pinned forward (#67).
+
 ## [0.5.0] - 2026-11-30
 
 ### Changed (BREAKING)
