@@ -11,6 +11,7 @@ const config: UserConfig = defineConfig({
     deps: { resolveDepSubpath: true },
     entry: {
       index: "src/index.ts",
+      worker: "src/worker.ts",
     },
     dts: {
       generator: "tsgo",

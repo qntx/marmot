@@ -12,6 +12,50 @@ const backend = await load(); // browsers/Bun: default URL next to the module
 const engine = await Engine.open({ backend, kv, signer, clock });
 ```
 
+## Running the engine in a Worker
+
+MLS group crypto and attachment encryption block the thread they run on
+(a 20 MB attachment is ~200 ms). `workerBackend` moves the bridge into a
+dedicated module worker: request payloads are transferred in, replies
+transfer back, and `host.commit` batches arrive in order ahead of the
+settlement of the call that produced them — the `Backend` port is
+unchanged, so `Engine`/`MarmotClient` need no other change.
+
+The host constructs the Worker itself (bundlers must see the
+`new Worker(new URL(...), { type: "module" })` call site) and owns its
+lifecycle — `terminate()` plus a fresh Worker on lock, account switch or
+teardown. Write a thin entry in your app so the bundler can resolve it:
+
+```ts
+// marmot-worker.ts — one line, re-exporting the shipped worker entry
+import "@qntx/marmot-wasm/worker";
+```
+
+```ts
+import { workerBackend } from "@qntx/marmot-wasm";
+
+const worker = new Worker(new URL("./marmot-worker.ts", import.meta.url), {
+  type: "module",
+});
+const backend = await workerBackend(worker);
+// engine use as usual; on teardown: worker.terminate()
+```
+
+`workerBackend` resolves once the worker has instantiated the wasm (the
+`.wasm` next to the worker module by default; pass
+`{ source }` — URL string, bytes or a `WebAssembly.Module` — to override)
+and rejects when init fails or the worker script speaks another protocol
+revision, e.g. a stale cached worker paired with a newer page. Failure
+semantics mirror the inline backend: a worker error or an exception
+inside the worker poisons the backend, and every pending and later
+`open`/`call`/`drain` resolves the encoded `poisoned` envelope.
+
+Buffer hand-over rule: plaintext/ciphertext buffers passed as payloads
+(e.g. into `sendMedia`/`openAttachment`) are transferred, not copied —
+the caller's `Uint8Array` detaches and reads as length 0 afterwards.
+Compute previews (thumbnails, dimensions, hashes) before the call, or
+`slice()` a copy when the bytes are still needed.
+
 After a trap, the backend poisons: every later `open`/`call`/`drain` on
 every handle returns the encoded `{"type":"error","error":{"kind":"poisoned"}}`
 envelope.

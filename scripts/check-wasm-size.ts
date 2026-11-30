@@ -27,6 +27,14 @@ if (!existsSync(WASM)) {
   process.exit(1);
 }
 
+// The worker entry must ship beside the main entry: `workerBackend` is only useful if the
+// `@qntx/marmot-wasm/worker` module exists in the tarball.
+const WORKER = join(ROOT, "packages/marmot-wasm/dist/worker.mjs");
+if (!existsSync(WORKER)) {
+  console.error(`missing ${WORKER} — run \`bun run --cwd packages/marmot-wasm build\``);
+  process.exit(1);
+}
+
 const bytes = readFileSync(WASM);
 
 const exports_ = WebAssembly.Module.exports(new WebAssembly.Module(bytes)).map(

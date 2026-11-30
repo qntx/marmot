@@ -5,6 +5,7 @@ export type Harness = {
   init: (
     keyBase64: string,
     secretBase64: string,
+    backend?: "inline" | "worker",
   ) => Promise<{ fetchMs: number; instantiateMs: number }>;
   flow: (messages: number) => Promise<FlowTimings>;
   kvOpen: (name: string) => Promise<string>;
@@ -50,7 +51,7 @@ declare global {
 
 /** The `window.__marmotClient` surface the client harness bundle installs (one client per page). */
 export type ClientHarness = {
-  init: (keyBase64: string, secretBase64: string) => Promise<void>;
+  init: (keyBase64: string, secretBase64: string, backend?: "inline" | "worker") => Promise<void>;
   open: (relayUrl: string) => Promise<void>;
   identity: () => Promise<void>;
   createGroup: (
@@ -80,8 +81,6 @@ export type MediaBenchOptions = {
   size: number;
   /** Where the bridge runs: this realm, or a dedicated Worker with payloads transferred. */
   backend: "inline" | "worker";
-  /** Drive the bytes-only 0.4 port (the "before" baseline). */
-  legacy: boolean;
   reps: number;
 };
 

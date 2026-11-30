@@ -20,11 +20,11 @@ import { fakeRelay, manualClock, memoryKv, runFlow } from "@qntx/marmot/testing"
  * names are build-local — so the bundle must execute the shipped glue, not the committed source
  * copy. The runtime import keeps lint and typecheck independent of `dist/`.
  */
-import type { load } from "../../src/index.ts";
+import type { load, workerBackend } from "../../src/index.ts";
 import { testSigner } from "../../tests/signer.ts";
 import type { Harness } from "../types.ts";
 
-type MarmotWasmModule = { load: typeof load };
+type MarmotWasmModule = { load: typeof load; workerBackend: typeof workerBackend };
 
 let loader: Promise<MarmotWasmModule> | undefined;
 async function wasmModule(): Promise<MarmotWasmModule> {
@@ -249,6 +249,7 @@ const api: Harness = {
   async init(
     keyBase64: string,
     secretBase64: string,
+    backendKind: "inline" | "worker" = "inline",
   ): Promise<{ fetchMs: number; instantiateMs: number }> {
     aesKey = b64decode(keyBase64);
     pageSigner = testSigner(b64decode(secretBase64));
@@ -257,7 +258,13 @@ const api: Harness = {
     const bytes = new Uint8Array(await response.arrayBuffer());
     const t1 = performance.now();
     const module_ = await wasmModule();
-    backend = await module_.load(bytes);
+    backend =
+      backendKind === "worker"
+        ? await module_.workerBackend(
+            // oxlint-disable-next-line no-unsafe-type-assertion -- the DOM Worker satisfies the structural port
+            new Worker(new URL("marmot-worker.js", location.href), { type: "module" }) as never,
+          )
+        : await module_.load(bytes);
     const t2 = performance.now();
     return { fetchMs: t1 - t0, instantiateMs: t2 - t1 };
   },

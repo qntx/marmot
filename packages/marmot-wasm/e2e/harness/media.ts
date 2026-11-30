@@ -14,7 +14,7 @@ import type { Backend, BridgeHandle, ReceivedMessage, RelayResult } from "@qntx/
 import type { RelayPort } from "@qntx/marmot/client";
 import { fakeRelay, manualClock, memoryKv } from "@qntx/marmot/testing";
 
-import type { load } from "../../src/index.ts";
+import type { load, workerBackend as workerBackendType } from "../../src/index.ts";
 import { testSigner } from "../../tests/signer.ts";
 import type { MediaBenchOptions, MediaBenchSample, MediaHarness } from "../types.ts";
 
@@ -81,98 +81,6 @@ function timed(inner: Backend): Timed {
   };
 }
 
-/** Full-buffer views transfer as-is; any other view is copied into its own buffer first. */
-function own(view: Uint8Array): Uint8Array {
-  return view.byteOffset === 0 && view.byteLength === view.buffer.byteLength
-    ? view
-    : new Uint8Array(view);
-}
-
-type Pending = { resolve: (value: WorkerReply) => void };
-type WorkerReply = { response: Uint8Array; payloads: Uint8Array[] };
-
-/**
- * A `Backend` whose bridges live in a dedicated Worker. Request payloads are transferred (the
- * caller's buffers detach), reply payloads come back transferred; commits are posted by the worker
- * before the reply of the call that produced them, so they reach `host.commit` in order ahead of
- * the call's settlement. `legacy` speaks the bytes-only 0.4 port (`call(request) → bytes`).
- */
-async function workerBackend(legacy: boolean): Promise<Backend> {
-  const worker = new Worker(new URL("backend-worker.js", location.href), { type: "module" });
-  const pending = new Map<number, Pending>();
-  const commits = new Map<number, (batch: Uint8Array) => void>();
-  let nextSeq = 0;
-  let nextId = 0;
-  let ready: (() => void) | undefined;
-  const started = new Promise<void>((resolve) => {
-    ready = resolve;
-  });
-  worker.addEventListener("message", (event: MessageEvent) => {
-    // oxlint-disable-next-line no-unsafe-type-assertion -- the worker's own message shapes
-    const data = event.data as
-      | { kind: "ready" }
-      | { kind: "commit"; id: number; batch: Uint8Array }
-      | { kind: "reply"; seq: number; response: Uint8Array; payloads: Uint8Array[] };
-    if (data.kind === "ready") {
-      ready?.();
-    } else if (data.kind === "commit") {
-      commits.get(data.id)?.(data.batch);
-    } else {
-      const entry = pending.get(data.seq);
-      pending.delete(data.seq);
-      entry?.resolve({ response: data.response, payloads: data.payloads });
-    }
-  });
-  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a Worker port takes no origin
-  worker.postMessage({ op: "init", legacy });
-  await started;
-  const rpc = async (
-    message: Record<string, unknown>,
-    transfer: Transferable[] = [],
-  ): Promise<WorkerReply> =>
-    new Promise((resolve) => {
-      const seq = nextSeq;
-      nextSeq += 1;
-      pending.set(seq, { resolve });
-      worker.postMessage({ ...message, seq }, transfer);
-    });
-  return {
-    name: "marmot-wasm-worker",
-    create: (host) => {
-      const id = nextId;
-      nextId += 1;
-      commits.set(id, host.commit);
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a Worker port takes no origin
-      worker.postMessage({ op: "create", id, rows: host.load() });
-      const handle = {
-        open: async (config: Uint8Array) => {
-          const reply = await rpc({ op: "open", id, request: config });
-          return reply.response;
-        },
-        drain: async () => {
-          const reply = await rpc({ op: "drain", id });
-          return reply.response;
-        },
-        close: async () => {
-          await rpc({ op: "close", id });
-          commits.delete(id);
-        },
-        call: async (request: Uint8Array, payloads: Uint8Array[] = []) => {
-          const owned = payloads.map(own);
-          const reply = await rpc(
-            { op: "call", id, request, payloads: owned },
-            // oxlint-disable-next-line no-unsafe-type-assertion -- views over plain ArrayBuffers
-            owned.map((p) => p.buffer as ArrayBuffer),
-          );
-          return legacy ? reply.response : reply;
-        },
-      };
-      // oxlint-disable-next-line no-unsafe-type-assertion -- serves either port shape (see `legacy`)
-      return handle as unknown as BridgeHandle;
-    },
-  };
-}
-
 async function publishAll(engine: Engine, port: RelayPort): Promise<void> {
   for (let round = 0; round < 64; round += 1) {
     // oxlint-disable-next-line no-await-in-loop
@@ -225,6 +133,7 @@ async function measured<T>(
 }
 
 let inline: Backend | undefined;
+let module: { workerBackend: typeof workerBackendType } | undefined;
 
 const round = (ms: number): number => Math.round(ms * 10) / 10;
 
@@ -232,17 +141,27 @@ const api: MediaHarness = {
   async init() {
     const { href } = new URL("marmot.mjs", location.href);
     // oxlint-disable-next-line no-unsafe-type-assertion -- the served module is packed src/index.ts
-    const module_ = (await import(href)) as { load: typeof load };
+    const module_ = (await import(href)) as {
+      load: typeof load;
+      workerBackend: typeof workerBackendType;
+    };
     const response = await fetch("/marmot_wasm_bg.wasm");
     const bytes = new Uint8Array(await response.arrayBuffer());
     inline = await module_.load(bytes);
+    module = module_;
   },
 
   async run(options: MediaBenchOptions): Promise<MediaBenchSample[]> {
-    if (inline === undefined) {
+    if (inline === undefined || module === undefined) {
       throw new Error("init first");
     }
-    const base = options.backend === "worker" ? await workerBackend(options.legacy) : inline;
+    const base =
+      options.backend === "worker"
+        ? await module.workerBackend(
+            // oxlint-disable-next-line no-unsafe-type-assertion -- the DOM Worker satisfies the structural port
+            new Worker(new URL("marmot-worker.js", location.href), { type: "module" }) as never,
+          )
+        : inline;
     const meter = timed(base);
     const network = fakeRelay();
     const port = network.port("bench");

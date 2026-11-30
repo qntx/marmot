@@ -7,7 +7,7 @@
  */
 
 /// <reference types="node" />
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // lib is es2023 without DOM: declare the WebAssembly surface this gate uses.
@@ -29,7 +29,8 @@ const DIST_WASM = join(PACKAGE, "dist/marmot_wasm_bg.wasm");
  * Names where the glue and the wasm disagree: `wasm.<name>` references in the glue the module does
  * not export, then module import names the glue never defines. An empty list means the pair comes
  * from one build (a foreign pair mismatches at least on the per-build `wasm_bindgen_<hash>` closure
- * shims).
+ * shims). The pack output splits shared code into chunks, so `glue` is every dist module
+ * concatenated — the pairing invariant lives in the pack output as a whole, not one entry file.
  */
 export function unpairedNames(
   glue: string,
@@ -69,7 +70,11 @@ if (import.meta.main) {
   const imports = new Set(
     WebAssembly.Module.imports(module).map((entry: { name: string }) => entry.name),
   );
-  const unpaired = unpairedNames(readFileSync(DIST_GLUE, "utf8"), exports, imports);
+  const glue = readdirSync(join(PACKAGE, "dist"))
+    .filter((file) => file.endsWith(".mjs"))
+    .map((file) => readFileSync(join(PACKAGE, "dist", file), "utf8"))
+    .join("\n");
+  const unpaired = unpairedNames(glue, exports, imports);
   if (unpaired.length > 0) {
     console.error("stage-wasm: dist glue and wasm are not from the same build:");
     for (const name of unpaired) {
