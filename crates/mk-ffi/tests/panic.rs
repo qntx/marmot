@@ -53,8 +53,7 @@ use std::sync::atomic::Ordering;
 use marmot_ffi::mk_bridge_test_panic;
 #[cfg(feature = "test-panic")]
 use marmot_ffi::{
-    MkBytes, mk_bridge_call, mk_bridge_close, mk_bridge_drain, mk_bridge_free, mk_bridge_new,
-    mk_bridge_open,
+    MkBytes, mk_bridge_close, mk_bridge_drain, mk_bridge_free, mk_bridge_new, mk_bridge_open,
 };
 #[cfg(feature = "test-panic")]
 use mk_bridge::protocol::*;
@@ -86,8 +85,7 @@ fn panicking_job_poisons_the_handle() {
         mk_bridge_test_panic(handle, &mut out);
         assert_eq!(error_kind_of(&take_bytes(out)), "poisoned");
 
-        mk_bridge_call(handle, envelope.as_ptr(), envelope.len(), &mut out);
-        assert_eq!(error_kind_of(&take_bytes(out)), "poisoned");
+        assert_eq!(error_kind_of(&ffi_call(handle, &envelope)), "poisoned");
         mk_bridge_drain(handle, &mut out);
         assert_eq!(error_kind_of(&take_bytes(out)), "poisoned");
         mk_bridge_open(handle, envelope.as_ptr(), envelope.len(), &mut out);

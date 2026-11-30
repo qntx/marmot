@@ -4,9 +4,11 @@
 //! values are decimal strings; `u8`/`u16`/`u32` are JSON numbers; no
 //! floats; options are always emitted and decode to `null`. Enums carrying
 //! data are internally tagged by `"type"` with `snake_case` variant names;
-//! fieldless enums are plain `snake_case` strings. Serde error messages are
-//! never surfaced — decode failures map to
-//! [`BridgeError::InvalidRequest`] with a fixed reason label.
+//! fieldless enums are plain `snake_case` strings. Bulk byte fields
+//! (attachment plaintext/ciphertext) are payload references: a JSON number
+//! indexing the call's or reply's payload list, never hex-encoded in the
+//! envelope. Serde error messages are never surfaced — decode failures map
+//! to [`BridgeError::InvalidRequest`] with a fixed reason label.
 
 mod request;
 mod result;
@@ -38,10 +40,16 @@ use serde::{Deserialize, Serialize};
 use crate::error::{BridgeError, invalid_reason};
 
 /// Wire protocol version. Bumped on any breaking schema change.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Maximum accepted request/config byte length.
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum number of binary payloads one call may carry.
+pub const MAX_PAYLOADS: usize = 8;
+
+/// Maximum total request payload bytes one call may carry.
+pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
 /// Every `request.type` this build implements, in canonical order. Checked
 /// before full decode: an unknown type answers [`BridgeError::Unsupported`]
@@ -210,6 +218,37 @@ pub(crate) fn invalid(reason: &str) -> BridgeError {
     BridgeError::InvalidRequest {
         reason: reason.to_owned(),
     }
+}
+
+/// The encoded error [`Response`] for a call whose payload lengths violate
+/// the protocol bounds, or `None` when they fit.
+///
+/// More than [`MAX_PAYLOADS`] payloads is `invalid_request`/`"payload"`, a
+/// total over [`MAX_PAYLOAD_BYTES`] is `too_large`. Shells run this on the
+/// lengths alone, before copying any payload bytes.
+#[must_use]
+pub fn payload_bounds_error(lengths: impl IntoIterator<Item = usize>) -> Option<Vec<u8>> {
+    let mut count = 0usize;
+    let mut total = 0usize;
+    for length in lengths {
+        count += 1;
+        total = total.saturating_add(length);
+    }
+    if count > MAX_PAYLOADS {
+        return Some(encode(&Response::Error {
+            error: Box::new(BridgeError::InvalidRequest {
+                reason: invalid_reason::PAYLOAD.to_owned(),
+            }),
+        }));
+    }
+    if total > MAX_PAYLOAD_BYTES {
+        return Some(encode(&Response::Error {
+            error: Box::new(BridgeError::TooLarge {
+                limit: MAX_PAYLOAD_BYTES as u64,
+            }),
+        }));
+    }
+    None
 }
 
 /// Classify a serde decode error into the fixed reason vocabulary without

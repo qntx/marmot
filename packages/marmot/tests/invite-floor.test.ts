@@ -11,12 +11,11 @@ import { describe, expect, test } from "vite-plus/test";
 import { finalizeEvent, Keys } from "@qntx/nostr";
 
 import {
-  decodeCallValue,
+  decodeCall,
   encodeDrainResponse,
   encodeOpenResponse,
   encodeResponse,
 } from "../src/backend/codec.ts";
-import type { Json } from "../src/backend/codec.ts";
 import type { Signer } from "../src/backend/engine.ts";
 import type { Backend, BridgeHandle } from "../src/backend/port.ts";
 import type {
@@ -27,7 +26,7 @@ import type {
   InputOutcome,
   NostrEvent,
 } from "../src/backend/protocol.ts";
-import { utf8Decode, utf8Encode } from "../src/backend/utf8.ts";
+import { utf8Encode } from "../src/backend/utf8.ts";
 import { MarmotClient } from "../src/client/client.ts";
 import {
   DEFERRED_PEEL_RESIDENCE_SECS,
@@ -123,9 +122,9 @@ function scriptedBackend(script: Script): Backend {
             JSON.stringify(encodeOpenResponse({ type: "ready", account: ACCOUNT })),
           );
         },
-        call: async (bytes) => {
+        call: async (bytes, payloads) => {
           await Promise.resolve();
-          const { request } = decodeCallValue(JSON.parse(utf8Decode(bytes)) as Json);
+          const { request } = decodeCall(bytes, payloads);
           script.calls.push(request);
           const response = ((): BridgeResponse => {
             switch (request.type) {
@@ -166,7 +165,7 @@ function scriptedBackend(script: Script): Backend {
                 return DONE;
             }
           })();
-          return utf8Encode(JSON.stringify(encodeResponse(response)));
+          return encodeResponse(response);
         },
         drain: async () => {
           await Promise.resolve();

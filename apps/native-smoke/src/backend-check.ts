@@ -75,7 +75,8 @@ export function checkingBackend(
         };
         return {
           open: (config) => track("open", handle.open(config)),
-          call: (request) => track(`call:${requestType(request)}`, handle.call(request)),
+          call: (request, payloads) =>
+            track(`call:${requestType(request)}`, handle.call(request, payloads)),
           drain: () => track("drain", handle.drain()),
           close: () => {
             emit({ kind: "backend", op: "close", handle: id, phase: "start" });

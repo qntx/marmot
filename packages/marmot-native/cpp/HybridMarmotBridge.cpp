@@ -48,11 +48,34 @@ std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> HybridMarmotBridge::open(
   });
 }
 
-std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> HybridMarmotBridge::call(const std::shared_ptr<ArrayBuffer>& request) {
+std::shared_ptr<Promise<CallReply>> HybridMarmotBridge::call(const std::shared_ptr<ArrayBuffer>& request, const std::vector<std::shared_ptr<ArrayBuffer>>& payloads) {
+  // JS ArrayBuffers may only be read on the JS thread — copy the request and every payload
+  // before going async. The async task captures `self` so the bridge outlives the call.
   auto input = ArrayBuffer::copy(request);
+  std::vector<std::shared_ptr<ArrayBuffer>> copies;
+  copies.reserve(payloads.size());
+  for (const auto& payload : payloads) {
+    copies.push_back(ArrayBuffer::copy(payload));
+  }
   auto self = shared_cast<HybridMarmotBridge>();
-  return Promise<std::shared_ptr<ArrayBuffer>>::async(
-      [self, input = std::move(input)]() { return runCall(self->_handle, mk_bridge_call, input); });
+  return Promise<CallReply>::async([self, input = std::move(input), copies = std::move(copies)]() {
+    std::vector<MkSlice> slices;
+    slices.reserve(copies.size());
+    for (const auto& copy : copies) {
+      slices.push_back(MkSlice{copy->data(), copy->size()});
+    }
+    MkReply reply{};
+    mk_bridge_call(self->_handle, input->data(), input->size(), slices.data(), slices.size(), &reply);
+    CallReply out;
+    out.response = ArrayBuffer::wrap(reply.response.ptr, reply.response.len,
+                                     [bytes = reply.response]() { mk_bytes_free(bytes); });
+    for (size_t i = 0; i < reply.payload_count; i += 1) {
+      MkBytes payload = reply.payloads[i];
+      out.payloads.push_back(
+          ArrayBuffer::wrap(payload.ptr, payload.len, [payload]() { mk_bytes_free(payload); }));
+    }
+    return out;
+  });
 }
 
 std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> HybridMarmotBridge::drain() {

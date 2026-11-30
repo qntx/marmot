@@ -15,7 +15,7 @@ const host: BridgeHost = {
 const TrapBridge: BridgeClass = class {
   constructor() {}
   open = () => new Uint8Array([1]);
-  call = (): Uint8Array => {
+  call = (): Uint8Array[] => {
     throw new Error("unreachable trap");
   };
   drain = () => new Uint8Array([2]);
@@ -28,11 +28,11 @@ describe("createBackend", () => {
     const backend = createBackend(TrapBridge);
     const first = backend.create(host);
     const second = backend.create(host);
-    const trapped = decodeResponse(await first.call(utf8Encode("{}")));
+    const trapped = decodeResponse(await first.call(utf8Encode("{}"), []));
     expect(trapped).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
     const outcomes = [
-      decodeResponse(await second.call(utf8Encode("{}"))),
-      decodeResponse(await first.drain()),
+      decodeResponse(await second.call(utf8Encode("{}"), [])),
+      decodeResponse({ response: await first.drain(), payloads: [] }),
     ];
     for (const response of outcomes) {
       expect(response).toStrictEqual({ type: "error", error: { kind: "poisoned" } });

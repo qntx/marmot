@@ -74,6 +74,8 @@ import {
   GROUP_STATES,
   INPUT_CATEGORY_VALUES,
   LOCAL_STATES,
+  MAX_PAYLOADS,
+  MAX_PAYLOAD_BYTES,
   OUTBOUND_PURPOSES,
   PUBLISH_RESOLUTIONS,
   RELAY_STATUSES,
@@ -86,6 +88,64 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 
 function fail(path: string, reason: string): never {
   throw new DecodeError(path, reason);
+}
+
+/**
+ * The encode side of a payload-carrying message: `push` hands one bulk byte field over as the next
+ * payload and answers its index — what the envelope field encodes to.
+ */
+export type PayloadWriter = {
+  push: (bytes: Uint8Array) => number;
+};
+
+/**
+ * The decode side of a payload-carrying message: `take` resolves one payload reference exactly
+ * once, `finish` rejects unconsumed payloads. Both throw `DecodeError(path, "payload")`.
+ */
+export type PayloadReader = {
+  take: (index: number, path: string) => Uint8Array;
+  finish: (path: string) => void;
+};
+
+/** A `PayloadWriter` collecting into a fresh list. */
+export function createPayloadWriter(): { writer: PayloadWriter; payloads: Uint8Array[] } {
+  const payloads: Uint8Array[] = [];
+  return {
+    writer: {
+      push: (bytes) => {
+        payloads.push(bytes);
+        return payloads.length - 1;
+      },
+    },
+    payloads,
+  };
+}
+
+/** A `PayloadReader` over the call's or reply's payloads, enforcing the exactly-once rule. */
+export function createPayloadReader(payloads: Uint8Array[]): PayloadReader {
+  const taken = new Set<number>();
+  return {
+    take: (index, path) => {
+      const payload = payloads[index];
+      if (payload === undefined || taken.has(index)) {
+        fail(path, "payload");
+      }
+      taken.add(index);
+      return payload;
+    },
+    finish: (path) => {
+      if (taken.size !== payloads.length) {
+        fail(path, "payload");
+      }
+    },
+  };
+}
+
+function payloadIndex(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    fail(path, "payload");
+  }
+  return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -428,10 +488,17 @@ function encodeStreamPolicy(policy: AgentStreamPolicy): Json {
 
 const ATTACHMENT_INPUT_KEYS = ["plaintext", "media_type", "filename", "dim", "thumbhash"];
 
-export function decodeAttachmentInput(value: unknown, path = "attachment"): AttachmentInput {
+export function decodeAttachmentInput(
+  value: unknown,
+  path: string,
+  reader: PayloadReader,
+): AttachmentInput {
   const o = rec(value, path, ATTACHMENT_INPUT_KEYS);
   return {
-    plaintext: hex(field(o, "plaintext", path), `${path}.plaintext`),
+    plaintext: reader.take(
+      payloadIndex(field(o, "plaintext", path), `${path}.plaintext`),
+      `${path}.plaintext`,
+    ),
     mediaType: str(field(o, "media_type", path), `${path}.media_type`),
     filename: str(field(o, "filename", path), `${path}.filename`),
     dim: optStr(o["dim"], `${path}.dim`),
@@ -439,9 +506,9 @@ export function decodeAttachmentInput(value: unknown, path = "attachment"): Atta
   };
 }
 
-export function encodeAttachmentInput(input: AttachmentInput): Json {
+export function encodeAttachmentInput(input: AttachmentInput, writer: PayloadWriter): Json {
   return {
-    plaintext: hexEncode(input.plaintext),
+    plaintext: writer.push(input.plaintext),
     media_type: input.mediaType,
     filename: input.filename,
     dim: input.dim ?? null,
@@ -1569,7 +1636,7 @@ export function encodeWireError(error: WireError): Json {
   }
 }
 
-export function decodeRequest(value: unknown, path = "request"): BridgeRequest {
+export function decodeRequest(value: unknown, path: string, reader: PayloadReader): BridgeRequest {
   const o = rec(value, path, [
     "type",
     "event",
@@ -1742,7 +1809,11 @@ export function decodeRequest(value: unknown, path = "request"): BridgeRequest {
       return {
         type,
         group: group(path),
-        attachment: decodeAttachmentInput(field(o, "attachment", path), `${path}.attachment`),
+        attachment: decodeAttachmentInput(
+          field(o, "attachment", path),
+          `${path}.attachment`,
+          reader,
+        ),
       };
     case "send_media":
       return {
@@ -1764,7 +1835,10 @@ export function decodeRequest(value: unknown, path = "request"): BridgeRequest {
         group: group(path),
         message: hex32(field(o, "message", path), `${path}.message`),
         reference: decodeMediaReference(field(o, "reference", path), `${path}.reference`),
-        ciphertext: hex(field(o, "ciphertext", path), `${path}.ciphertext`),
+        ciphertext: reader.take(
+          payloadIndex(field(o, "ciphertext", path), `${path}.ciphertext`),
+          `${path}.ciphertext`,
+        ),
       };
     case "ingest":
       return {
@@ -1800,7 +1874,7 @@ export function decodeRequest(value: unknown, path = "request"): BridgeRequest {
   }
 }
 
-export function encodeRequest(request: BridgeRequest): Json {
+export function encodeRequest(request: BridgeRequest, writer: PayloadWriter): Json {
   return match(request, {
     submit_proof: (request) => ({ type: "submit_proof", event: encodeEvent(request.event) }),
     ack_durable: (request) => ({ type: "ack_durable", seq: request.seq.toString() }),
@@ -1888,7 +1962,7 @@ export function encodeRequest(request: BridgeRequest): Json {
     seal_attachment: (request) => ({
       type: "seal_attachment",
       group: request.group,
-      attachment: encodeAttachmentInput(request.attachment),
+      attachment: encodeAttachmentInput(request.attachment, writer),
     }),
     send_media: (request) => ({
       type: "send_media",
@@ -1903,7 +1977,7 @@ export function encodeRequest(request: BridgeRequest): Json {
       group: request.group,
       message: request.message,
       reference: encodeMediaReference(request.reference),
-      ciphertext: hexEncode(request.ciphertext),
+      ciphertext: writer.push(request.ciphertext),
     }),
     ingest: (request) => ({ type: "ingest", events: request.events.map(encodeEvent) }),
     select_key_packages: (request) => ({
@@ -1938,7 +2012,7 @@ export function encodeRequest(request: BridgeRequest): Json {
   });
 }
 
-export function decodeOpResult(value: unknown, path = "result"): OpResult {
+export function decodeOpResult(value: unknown, path: string, reader: PayloadReader): OpResult {
   const o = rec(value, path, [
     "type",
     "account",
@@ -2032,12 +2106,21 @@ export function decodeOpResult(value: unknown, path = "result"): OpResult {
     case "sealed_attachment":
       return {
         type,
-        ciphertext: hex(field(o, "ciphertext", path), `${path}.ciphertext`),
+        ciphertext: reader.take(
+          payloadIndex(field(o, "ciphertext", path), `${path}.ciphertext`),
+          `${path}.ciphertext`,
+        ),
         ciphertextSha256: hex32(field(o, "ciphertext_sha256", path), `${path}.ciphertext_sha256`),
         handle: uint(field(o, "handle", path), `${path}.handle`),
       };
     case "attachment":
-      return { type, plaintext: hex(field(o, "plaintext", path), `${path}.plaintext`) };
+      return {
+        type,
+        plaintext: reader.take(
+          payloadIndex(field(o, "plaintext", path), `${path}.plaintext`),
+          `${path}.plaintext`,
+        ),
+      };
     case "ingested":
       return {
         type,
@@ -2083,7 +2166,7 @@ export function decodeOpResult(value: unknown, path = "result"): OpResult {
   }
 }
 
-export function encodeOpResult(result: OpResult): Json {
+export function encodeOpResult(result: OpResult, writer: PayloadWriter): Json {
   return match(result, {
     ready: (result) => ({ type: "ready", account: result.account }),
     done: () => ({ type: "done" }),
@@ -2122,11 +2205,11 @@ export function encodeOpResult(result: OpResult): Json {
     }),
     sealed_attachment: (result) => ({
       type: "sealed_attachment",
-      ciphertext: hexEncode(result.ciphertext),
+      ciphertext: writer.push(result.ciphertext),
       ciphertext_sha256: result.ciphertextSha256,
       handle: result.handle,
     }),
-    attachment: (result) => ({ type: "attachment", plaintext: hexEncode(result.plaintext) }),
+    attachment: (result) => ({ type: "attachment", plaintext: writer.push(result.plaintext) }),
     ingested: (result) => ({ type: "ingested", reports: result.reports.map(encodeInputReport) }),
     ticked: (result) => ({
       type: "ticked",
@@ -2178,12 +2261,16 @@ export function encodeOpenResponse(response: OpenResponse): Json {
   });
 }
 
-export function decodeResponseValue(value: unknown, path = "response"): BridgeResponse {
+export function decodeResponseValue(
+  value: unknown,
+  path: string,
+  reader: PayloadReader,
+): BridgeResponse {
   const o = rec(value, path, ["type", "result", "requests", "error"]);
   const type = tag(o, path);
   switch (type) {
     case "ok":
-      return { type, result: decodeOpResult(field(o, "result", path), `${path}.result`) };
+      return { type, result: decodeOpResult(field(o, "result", path), `${path}.result`, reader) };
     case "signer_pending":
       return {
         type,
@@ -2196,9 +2283,9 @@ export function decodeResponseValue(value: unknown, path = "response"): BridgeRe
   }
 }
 
-export function encodeResponse(response: BridgeResponse): Json {
+export function encodeResponseValue(response: BridgeResponse, writer: PayloadWriter): Json {
   return match(response, {
-    ok: (response) => ({ type: "ok", result: encodeOpResult(response.result) }),
+    ok: (response) => ({ type: "ok", result: encodeOpResult(response.result, writer) }),
     signer_pending: (response) => ({
       type: "signer_pending",
       requests: response.requests.map(encodeSignerRequest),
@@ -2255,16 +2342,16 @@ export function encodeConfigValue(config: BridgeConfig): Json {
 
 const CALL_KEYS = ["now", "request"];
 
-export function decodeCallValue(value: unknown, path = "call"): CallEnvelope {
+export function decodeCallValue(value: unknown, path: string, reader: PayloadReader): CallEnvelope {
   const o = rec(value, path, CALL_KEYS);
   return {
     now: decodeTime(field(o, "now", path), `${path}.now`),
-    request: decodeRequest(field(o, "request", path), `${path}.request`),
+    request: decodeRequest(field(o, "request", path), `${path}.request`, reader),
   };
 }
 
-export function encodeCallValue(envelope: CallEnvelope): Json {
-  return { now: encodeTime(envelope.now), request: encodeRequest(envelope.request) };
+export function encodeCallValue(envelope: CallEnvelope, writer: PayloadWriter): Json {
+  return { now: encodeTime(envelope.now), request: encodeRequest(envelope.request, writer) };
 }
 
 function parseJson(bytes: Uint8Array, path: string): unknown {
@@ -2285,9 +2372,13 @@ export function encodeConfig(config: BridgeConfig): Uint8Array {
   return encodeJson(encodeConfigValue(config));
 }
 
-/** Encode one `call` envelope to wire bytes. */
-export function encodeCall(now: ClockReading, request: BridgeRequest): Uint8Array {
-  return encodeJson(encodeCallValue({ now, request }));
+/** Encode one `call` envelope to wire bytes plus its binary payloads. */
+export function encodeCall(
+  now: ClockReading,
+  request: BridgeRequest,
+): { bytes: Uint8Array; payloads: Uint8Array[] } {
+  const { writer, payloads } = createPayloadWriter();
+  return { bytes: encodeJson(encodeCallValue({ now, request }, writer)), payloads };
 }
 
 /** Decode the `open` response envelope from wire bytes. */
@@ -2295,9 +2386,42 @@ export function decodeOpenResponse(bytes: Uint8Array): OpenResponse {
   return decodeOpenResponseValue(parseJson(bytes, "open"), "open");
 }
 
-/** Decode the `call` response envelope from wire bytes. */
-export function decodeResponse(bytes: Uint8Array): BridgeResponse {
-  return decodeResponseValue(parseJson(bytes, "response"), "response");
+/** Decode the `call` response envelope plus its payloads, enforcing the exactly-once rule. */
+export function decodeResponse(reply: {
+  response: Uint8Array;
+  payloads: Uint8Array[];
+}): BridgeResponse {
+  const reader = createPayloadReader(reply.payloads);
+  const response = decodeResponseValue(parseJson(reply.response, "response"), "response", reader);
+  reader.finish("response");
+  return response;
+}
+
+/** Fake-side mirror of the bridge's decode: one `call` envelope plus its payloads. */
+export function decodeCall(bytes: Uint8Array, payloads: Uint8Array[]): CallEnvelope {
+  if (payloads.length > MAX_PAYLOADS) {
+    throw new DecodeError("call", "payload");
+  }
+  let total = 0;
+  for (const payload of payloads) {
+    total += payload.byteLength;
+  }
+  if (total > MAX_PAYLOAD_BYTES) {
+    throw new DecodeError("call", "payload");
+  }
+  const reader = createPayloadReader(payloads);
+  const envelope = decodeCallValue(parseJson(bytes, "call"), "call", reader);
+  reader.finish("call");
+  return envelope;
+}
+
+/** Fake-side mirror of the bridge's encode: a response plus its payloads. */
+export function encodeResponse(response: BridgeResponse): {
+  response: Uint8Array;
+  payloads: Uint8Array[];
+} {
+  const { writer, payloads } = createPayloadWriter();
+  return { response: encodeJson(encodeResponseValue(response, writer)), payloads };
 }
 
 /** Decode the `drain` response envelope from wire bytes. */

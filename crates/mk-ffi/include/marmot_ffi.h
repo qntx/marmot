@@ -31,6 +31,12 @@
 #include <stdlib.h>
 
 /**
+ * Maximum number of binary payloads one `mk_bridge_call` carries;
+ * mirrors `mk_bridge::MAX_PAYLOADS` (compile-time checked below).
+ */
+#define MK_MAX_PAYLOADS 8
+
+/**
  * One account-device bridge behind the C ABI. Opaque; create with
  * `mk_bridge_new`, destroy with `mk_bridge_free`.
  *
@@ -94,6 +100,49 @@ typedef struct MkBytes {
   size_t len;
 } MkBytes;
 
+/**
+ * A caller-owned input byte slice: one binary payload of a
+ * `mk_bridge_call`.
+ *
+ * Follows the `input_slice` contract: `ptr` must name a readable buffer
+ * of `len` bytes for the call's duration, and may be null only when
+ * `len` is 0.
+ */
+typedef struct MkSlice {
+  /**
+   * Buffer start.
+   */
+  const uint8_t *ptr;
+  /**
+   * Buffer length in bytes.
+   */
+  size_t len;
+} MkSlice;
+
+/**
+ * The `mk_bridge_call` reply: the encoded response envelope plus the
+ * reply's binary payloads.
+ *
+ * Only the first `payload_count` entries of `payloads` are valid; the
+ * rest are zeroed. Every valid `MkBytes` — the response and each
+ * payload — is owned by the caller and released exactly once with
+ * `mk_bytes_free`. On error responses `payload_count` is 0.
+ */
+typedef struct MkReply {
+  /**
+   * The encoded response envelope.
+   */
+  struct MkBytes response;
+  /**
+   * How many `payloads` entries are valid.
+   */
+  size_t payload_count;
+  /**
+   * The reply's binary payloads; only `[0, payload_count)` is valid.
+   */
+  struct MkBytes payloads[MK_MAX_PAYLOADS];
+} MkReply;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -122,13 +171,26 @@ struct MkBridge *mk_bridge_new(const struct MkHostVtable *vtable, void *ctx);
 void mk_bridge_open(struct MkBridge *handle, const uint8_t *ptr, size_t len, struct MkBytes *out);
 
 /**
- * Dispatch one `call` envelope; writes the encoded response to `out`.
+ * Dispatch one `call` envelope with its binary payloads; writes the
+ * response envelope and the reply's payloads to `out`.
+ *
+ * `payloads` may be null only when `payload_count` is 0; each slice
+ * follows the `input_slice` contract. When `payload_count` exceeds
+ * `MK_MAX_PAYLOADS` the slices are not read and the encoded payload
+ * error is returned. On every path `out` receives a valid response and
+ * payload count (0 on errors); only `[0, payload_count)` entries are
+ * valid and each valid `MkBytes` is released with `mk_bytes_free`.
  *
  * # Safety
  *
- * Same contract as `mk_bridge_open`.
+ * Same contract as `mk_bridge_open`, plus the payload contract above.
  */
-void mk_bridge_call(struct MkBridge *handle, const uint8_t *ptr, size_t len, struct MkBytes *out);
+void mk_bridge_call(struct MkBridge *handle,
+                    const uint8_t *ptr,
+                    size_t len,
+                    const struct MkSlice *payloads,
+                    size_t payload_count,
+                    struct MkReply *out);
 
 /**
  * Drain queued session events; writes the encoded drain response to

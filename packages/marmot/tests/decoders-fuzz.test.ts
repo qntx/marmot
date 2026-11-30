@@ -226,7 +226,7 @@ describe("decoder fuzz", () => {
       utf8Encode(JSON.stringify(encodeDrainResponse(r)));
     const pools: Array<{ decode: (b: Uint8Array) => unknown; valid: Uint8Array[] }> = [
       { decode: decodeOpenResponse, valid: vector("open_response") },
-      { decode: decodeResponse, valid: vector("response") },
+      { decode: (b) => decodeResponse({ response: b, payloads: [] }), valid: vector("response") },
       { decode: decodeDrain, valid: drains.map(wireDrain) },
     ];
     const accepted: Array<[Uint8Array, unknown]> = [];

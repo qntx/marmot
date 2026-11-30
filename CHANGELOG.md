@@ -11,6 +11,40 @@ npm trusted publishing (OIDC).
 
 ## [Unreleased]
 
+### Added
+
+- Bridge payload limits: one call carries at most `MAX_PAYLOADS` (8)
+  binary payloads whose request-side bytes sum to at most
+  `MAX_PAYLOAD_BYTES` (64 MiB); oversized calls reject before any byte is
+  copied, and `seal_attachment` refuses a plaintext whose ciphertext
+  would exceed a peer's open budget.
+- `bridge_payloads` fuzz target covering payload index, count and size
+  shapes against seal/open attachment requests.
+
+### Changed (BREAKING)
+
+- Bridge protocol 11: attachment plaintext/ciphertext (seal input,
+  open request, sealed result, opened plaintext) cross the bridge as
+  binary payloads beside the JSON envelope — referenced by index, never
+  hex-encoded. Every request payload must be referenced exactly once; an
+  out-of-range, duplicate or unreferenced payload, or any payload on a
+  payload-less request, is `invalid_request`/`payload` with the session
+  state untouched.
+- `BridgeHandle.call` (the `@qntx/marmot` backend port) now takes the
+  call's payloads and resolves a `BridgeReply` of response bytes plus
+  reply payloads. Request payloads are handed over — a backend may
+  transfer them to another realm, detaching the caller's buffers, so
+  callers must not reuse them. `Engine.sealAttachment`,
+  `Engine.openAttachment` and `MarmotClient.sendMedia`/`openAttachment`
+  document the same hand-over.
+- `@qntx/marmot-wasm`: `MarmotBridge.call` returns `[response,
+  ...payloads]` as `Uint8Array[]` and takes the call's payloads.
+- mk-ffi: `mk_bridge_call` takes the call's payloads as `MkSlice`s and
+  answers an `MkReply` of response plus reply payloads (still exactly
+  seven exported `mk_*` symbols).
+- `@qntx/marmot-native`: the Nitro `MarmotBridge.call` spec takes
+  payload `ArrayBuffer`s and answers a `CallReply`.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added

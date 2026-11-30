@@ -13,7 +13,7 @@ use mk_core::{CommitSeq, KvBatch, Opened, PendingProof, Session, SessionError};
 use serde_json::Value;
 
 use crate::clock::CellClock;
-use crate::error::{BridgeError, open_error, proof_error, session_error};
+use crate::error::{BridgeError, invalid_reason, open_error, proof_error, session_error};
 use crate::host::{Host, QueueHost, lock};
 use crate::protocol::{
     AcknowledgeMessagesRequest, AttachmentData, AuditKeyPackageSlotRequest,
@@ -22,15 +22,15 @@ use crate::protocol::{
     DrainResponse, EnableDisbandingRequest, EnsureKeyPackageRequest, ForgetGroupRequest,
     GroupCreatedResult, GroupResult, GroupsResult, HistoryFetchedRequest, InboxRelaysResult,
     IngestRequest, IngestedResult, InviteRequest, KeyPackagesResult, LeaveRequest,
-    MAX_REQUEST_BYTES, MediaAttachmentRef, MessageSentResult, OpResult, OpenAttachmentRequest,
-    OpenResponse, OutboundResult, PROTOCOL_VERSION, PublishInboxRelaysRequest,
-    PublishResolutionResult, REQUEST_TYPES, ReaddMemberRequest, ReaddResult, ReadyResult,
-    RejoinOffersRequest, RejoinOffersResult, RemoveMembersRequest, ReportPublishRequest, Request,
-    Response, SealAttachmentRequest, SealedAttachmentResult, SelectKeyPackagesRequest,
-    SelfUpdateRequest, SendIntentRequest, SendMediaRequest, SendMessageRequest, SendOutcomeResult,
-    SetAdminRequest, SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest, SignerReply,
-    SignerRequest, SignerResult, TickedResult, UpdateAppComponentsRequest,
-    UpdateGroupProfileRequest, decode, encode, invalid, reason_label,
+    MAX_PAYLOAD_BYTES, MAX_REQUEST_BYTES, MediaAttachmentRef, MessageSentResult, OpResult,
+    OpenAttachmentRequest, OpenResponse, OutboundResult, PROTOCOL_VERSION, Payload,
+    PublishInboxRelaysRequest, PublishResolutionResult, REQUEST_TYPES, ReaddMemberRequest,
+    ReaddResult, ReadyResult, RejoinOffersRequest, RejoinOffersResult, RemoveMembersRequest,
+    ReportPublishRequest, Request, Response, SealAttachmentRequest, SealedAttachmentResult,
+    SelectKeyPackagesRequest, SelfUpdateRequest, SendIntentRequest, SendMediaRequest,
+    SendMessageRequest, SendOutcomeResult, SetAdminRequest, SetGroupAvatarRequest,
+    SetRetentionRequest, SignOutRequest, SignerReply, SignerRequest, SignerResult, TickedResult,
+    UpdateAppComponentsRequest, UpdateGroupProfileRequest, decode, encode, invalid, reason_label,
 };
 use crate::rows::decode_rows;
 use crate::signer::{QueueSigner, SignerState};
@@ -154,10 +154,28 @@ impl<H: Host> Bridge<H> {
         encode(&self.open_inner(config))
     }
 
-    /// Dispatch one `call` envelope.
+    /// Dispatch one `call` envelope with its binary payloads.
     #[must_use]
-    pub fn call(&mut self, request: &[u8]) -> Vec<u8> {
-        encode(&self.call_inner(request))
+    pub fn call(&mut self, request: &[u8], payloads: Vec<Vec<u8>>) -> Reply {
+        if request.len() > MAX_REQUEST_BYTES {
+            return Reply {
+                response: encode(&Self::error_response(BridgeError::TooLarge {
+                    limit: MAX_REQUEST_BYTES as u64,
+                })),
+                payloads: Vec::new(),
+            };
+        }
+        if let Some(error) = crate::protocol::payload_bounds_error(payloads.iter().map(Vec::len)) {
+            return Reply {
+                response: error,
+                payloads: Vec::new(),
+            };
+        }
+        let (response, reply_payloads) = self.call_inner(request, payloads);
+        Reply {
+            response: encode(&response),
+            payloads: reply_payloads,
+        }
     }
 
     /// Drain queued session events.
@@ -243,18 +261,16 @@ impl<H: Host> Bridge<H> {
         }
     }
 
-    fn call_inner(&mut self, request: &[u8]) -> Response {
-        if request.len() > MAX_REQUEST_BYTES {
-            return Self::error_response(BridgeError::TooLarge {
-                limit: MAX_REQUEST_BYTES as u64,
-            });
-        }
+    fn call_inner(&mut self, request: &[u8], payloads: Vec<Vec<u8>>) -> (Response, Vec<Vec<u8>>) {
         let envelope = match decode::<CallEnvelope>(request) {
             Ok(envelope) => envelope,
-            Err(error) => return Self::error_response(error),
+            Err(error) => return (Self::error_response(error), Vec::new()),
         };
         if !self.set_now(envelope.now.into()) {
-            return Self::error_response(BridgeError::ClockRegressed);
+            return (
+                Self::error_response(BridgeError::ClockRegressed),
+                Vec::new(),
+            );
         }
         let tag = envelope
             .request
@@ -263,15 +279,35 @@ impl<H: Host> Bridge<H> {
             .map(str::to_owned);
         match tag.as_deref() {
             Some(tag) if REQUEST_TYPES.contains(&tag) => {}
-            _ => return Self::error_response(BridgeError::Unsupported),
+            _ => return (Self::error_response(BridgeError::Unsupported), Vec::new()),
         }
         if let Some(error) = self.state_gate(tag.as_deref()) {
-            return Self::error_response(error);
+            return (Self::error_response(error), Vec::new());
         }
-        match serde_json::from_value::<Request>(envelope.request) {
-            Ok(parsed) => self.dispatch(parsed),
-            Err(error) => Self::error_response(invalid(reason_label(&error))),
+        let parsed = match serde_json::from_value::<Request>(envelope.request) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                return (
+                    Self::error_response(invalid(reason_label(&error))),
+                    Vec::new(),
+                );
+            }
+        };
+        // Resolve payload references before the request touches session
+        // state: every payload must be referenced exactly once, and a
+        // request without payload fields must carry none.
+        let mut slots = PayloadSlots::new(payloads);
+        let mut resolved = Vec::new();
+        for index in parsed.payload_indices() {
+            match slots.take(index) {
+                Ok(bytes) => resolved.push(bytes),
+                Err(error) => return (Self::error_response(error), Vec::new()),
+            }
         }
+        if let Err(error) = slots.finish() {
+            return (Self::error_response(error), Vec::new());
+        }
+        self.dispatch(parsed, resolved)
     }
 
     /// Gate a tagged request on the current lifecycle state. Returns the
@@ -293,21 +329,32 @@ impl<H: Host> Bridge<H> {
         }
     }
 
-    fn dispatch(&mut self, request: Request) -> Response {
+    fn dispatch(&mut self, request: Request, payloads: Vec<Vec<u8>>) -> (Response, Vec<Vec<u8>>) {
         if matches!(self.state, State::Suspended(_)) {
-            return match request {
+            let response = match request {
                 Request::SignerReply(args) => self.resume(args.replies),
                 Request::AckDurable(args) => self.deferred_ack(args.seq),
                 // `state_gate` admits only these two while suspended.
                 _ => Self::internal("state_gate"),
             };
+            return (response, Vec::new());
         }
         if matches!(self.state, State::AwaitingProof(_)) {
-            return match request {
+            let response = match request {
                 Request::SubmitProof(args) => self.submit_proof(&args.event.into()),
                 _ => Self::internal("state_gate"),
             };
+            return (response, Vec::new());
         }
+        match request {
+            Request::SealAttachment(args) => self.seal_attachment(args, payloads),
+            Request::OpenAttachment(args) => self.open_attachment(args, payloads),
+            request => (self.dispatch_rest(request), Vec::new()),
+        }
+    }
+
+    /// Dispatch a request without payload fields.
+    fn dispatch_rest(&mut self, request: Request) -> Response {
         match request {
             Request::SubmitProof(_) => Self::error_response(BridgeError::AlreadyOpen),
             Request::AckDurable(args) => self.ack_durable(args.seq),
@@ -341,10 +388,8 @@ impl<H: Host> Bridge<H> {
                     }))
                 })
             }
-            Request::SealAttachment(args) => self.seal_attachment(args),
             Request::SendMedia(args) => self.send_media(args),
             Request::DiscardAttachment(args) => self.discard_attachment(args),
-            Request::OpenAttachment(args) => self.open_attachment(args),
             Request::SignerReply(_) => Self::error_response(BridgeError::NoPendingSigner),
             Request::ReportPublish(args) => self.run(op_report_publish(args), Vec::new()),
             Request::EnsureKeyPackage(args) => self.run(op_ensure_key_package(args), Vec::new()),
@@ -383,6 +428,8 @@ impl<H: Host> Bridge<H> {
             Request::ReaddMember(args) => self.run(op_readd_member(args), Vec::new()),
             Request::Ingest(args) => self.run(op_ingest(args), Vec::new()),
             Request::Tick(_) => self.run(op_tick(), Vec::new()),
+            // `dispatch` routes the payload-carrying requests itself.
+            Request::SealAttachment(_) | Request::OpenAttachment(_) => Self::internal("dispatch"),
         }
     }
 
@@ -468,37 +515,62 @@ impl<H: Host> Bridge<H> {
     }
 
     /// `seal_attachment`: keep the sealed pending handle for `send_media`.
-    fn seal_attachment(&mut self, args: SealAttachmentRequest) -> Response {
+    /// A plaintext whose ciphertext (plaintext + 16-byte tag) would exceed
+    /// [`MAX_PAYLOAD_BYTES`] is refused, so every blob we seal fits a
+    /// peer's `open_attachment`.
+    fn seal_attachment(
+        &mut self,
+        args: SealAttachmentRequest,
+        mut payloads: Vec<Vec<u8>>,
+    ) -> (Response, Vec<Vec<u8>>) {
         if self.attachments.len() >= ATTACHMENT_LIMIT || self.next_handle == u32::MAX {
-            return Self::error_response(BridgeError::AttachmentLimit);
+            return (
+                Self::error_response(BridgeError::AttachmentLimit),
+                Vec::new(),
+            );
+        }
+        let Some(plaintext) = payloads.pop() else {
+            return (Self::internal("payload"), Vec::new());
+        };
+        if plaintext.len() + 16 > MAX_PAYLOAD_BYTES {
+            return (
+                Self::error_response(BridgeError::TooLarge {
+                    limit: MAX_PAYLOAD_BYTES as u64,
+                }),
+                Vec::new(),
+            );
         }
         let handle = self.next_handle;
         let group = core::GroupId(args.group);
+        let input = args.attachment.into_core(plaintext);
         let outcome = match &mut self.state {
-            State::Ready(session) => session.seal_attachment(&group, args.attachment.into()),
-            _ => return Self::internal("state"),
+            State::Ready(session) => session.seal_attachment(&group, input),
+            _ => return (Self::internal("state"), Vec::new()),
         };
         match outcome {
             Err(error) => {
                 if self.flush().is_err() {
-                    return Self::error_response(BridgeError::HostFailed);
+                    return (Self::error_response(BridgeError::HostFailed), Vec::new());
                 }
-                Self::error_response(session_error(&error))
+                (Self::error_response(session_error(&error)), Vec::new())
             }
             Ok(sealed) => {
                 let result = SealedAttachmentResult {
-                    ciphertext: sealed.ciphertext,
+                    ciphertext: Payload(0),
                     ciphertext_sha256: sealed.ciphertext_sha256,
                     handle,
                 };
                 self.attachments.insert(handle, sealed.pending);
                 self.next_handle = handle.saturating_add(1);
                 if self.flush().is_err() {
-                    return Self::error_response(BridgeError::HostFailed);
+                    return (Self::error_response(BridgeError::HostFailed), Vec::new());
                 }
-                Response::Ok {
-                    result: Box::new(OpResult::SealedAttachment(result)),
-                }
+                (
+                    Response::Ok {
+                        result: Box::new(OpResult::SealedAttachment(result)),
+                    },
+                    vec![sealed.ciphertext],
+                )
             }
         }
     }
@@ -616,20 +688,28 @@ impl<H: Host> Bridge<H> {
     }
 
     /// `open_attachment`: decrypt a media reference's blob.
-    fn open_attachment(&mut self, args: OpenAttachmentRequest) -> Response {
+    fn open_attachment(
+        &mut self,
+        args: OpenAttachmentRequest,
+        mut payloads: Vec<Vec<u8>>,
+    ) -> (Response, Vec<Vec<u8>>) {
+        let Some(ciphertext) = payloads.pop() else {
+            return (Self::internal("payload"), Vec::new());
+        };
         let group = core::GroupId(args.group);
         let message = core::EventId(args.message);
         let reference: core::media::MediaReference = args.reference.into();
-        self.sync_op(|session| {
+        let mut plaintext = None;
+        let response = self.sync_op(|session| {
+            plaintext = Some(session.open_attachment(&group, &message, &reference, &ciphertext)?);
             Ok(OpResult::Attachment(AttachmentData {
-                plaintext: session.open_attachment(
-                    &group,
-                    &message,
-                    &reference,
-                    &args.ciphertext,
-                )?,
+                plaintext: Payload(0),
             }))
-        })
+        });
+        match (response, plaintext) {
+            (response @ Response::Ok { .. }, Some(bytes)) => (response, vec![bytes]),
+            (response, _) => (response, Vec::new()),
+        }
     }
 
     /// `acknowledge_messages`: release durable pending-message rows.
@@ -842,6 +922,48 @@ impl<H: Host> Bridge<H> {
     fn drain_error(error: BridgeError) -> DrainResponse {
         DrainResponse::Error {
             error: Box::new(error),
+        }
+    }
+}
+
+/// The outcome of one [`Bridge::call`]: the encoded response envelope
+/// plus the reply's binary payloads (results reference them by index, in
+/// order). Error and `signer_pending` responses carry none.
+#[derive(Debug)]
+pub struct Reply {
+    /// The encoded response envelope.
+    pub response: Vec<u8>,
+    /// The reply's binary payloads.
+    pub payloads: Vec<Vec<u8>>,
+}
+
+/// Resolves request payload references against the call's payloads. Every
+/// payload must be taken exactly once; anything else is
+/// `invalid_request`/`"payload"` — an untaken payload, a second reference
+/// to the same index, or an index out of range.
+struct PayloadSlots {
+    slots: Vec<Option<Vec<u8>>>,
+}
+
+impl PayloadSlots {
+    fn new(payloads: Vec<Vec<u8>>) -> Self {
+        Self {
+            slots: payloads.into_iter().map(Some).collect(),
+        }
+    }
+
+    fn take(&mut self, index: Payload) -> Result<Vec<u8>, BridgeError> {
+        self.slots
+            .get_mut(index.0 as usize)
+            .and_then(Option::take)
+            .ok_or_else(|| invalid(invalid_reason::PAYLOAD))
+    }
+
+    fn finish(self) -> Result<(), BridgeError> {
+        if self.slots.into_iter().all(|slot| slot.is_none()) {
+            Ok(())
+        } else {
+            Err(invalid(invalid_reason::PAYLOAD))
         }
     }
 }
@@ -1235,4 +1357,56 @@ fn op_create_group_args(args: CreateGroupRequest) -> impl FnOnce(Box<Session>) -
             .collect(),
     };
     move |session| op_create_group(session, req)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::shadow_reuse,
+        clippy::shadow_unrelated,
+        clippy::unwrap_used,
+        reason = "test code"
+    )]
+
+    use super::{BridgeError, PayloadSlots};
+    use crate::protocol::Payload;
+
+    #[test]
+    fn payload_slots_take_once_only() {
+        let mut slots = PayloadSlots::new(vec![vec![1], vec![2]]);
+        assert_eq!(slots.take(Payload(0)).expect("first take"), vec![1]);
+        // A second reference to the same index is a protocol violation.
+        assert!(
+            matches!(slots.take(Payload(1)).map(|_| ()), Ok(())),
+            "untaken index still resolves"
+        );
+        let mut slots = PayloadSlots::new(vec![vec![1]]);
+        assert_eq!(slots.take(Payload(0)).expect("first take"), vec![1]);
+        assert!(matches!(
+            slots.take(Payload(0)),
+            Err(BridgeError::InvalidRequest { .. })
+        ));
+    }
+
+    #[test]
+    fn payload_slots_out_of_range() {
+        let mut slots = PayloadSlots::new(vec![vec![1]]);
+        assert!(matches!(
+            slots.take(Payload(1)),
+            Err(BridgeError::InvalidRequest { .. })
+        ));
+    }
+
+    #[test]
+    fn payload_slots_finish_requires_all_taken() {
+        let slots = PayloadSlots::new(vec![vec![1]]);
+        assert!(matches!(
+            slots.finish(),
+            Err(BridgeError::InvalidRequest { .. })
+        ));
+        let slots = PayloadSlots::new(Vec::new());
+        assert!(slots.finish().is_ok());
+    }
 }

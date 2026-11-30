@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
 use mk_bridge::protocol::{
     CallEnvelope, Config, OpenResponse, PROTOCOL_VERSION, Request, Response, SignerOp, SignerReply,
@@ -92,12 +93,19 @@ async fn open_bridge() -> Bridge<MemHost> {
         .await
         .expect("sign proof");
     let mut now = 1u64;
-    let mut response: Response = serde_json::from_slice(&bridge.call(&call_bytes(
-        now,
-        Request::SubmitProof(SubmitProofRequest {
-            event: signed.into(),
-        }),
-    )))
+    let mut response: Response = serde_json::from_slice(
+        &bridge
+            .call(
+                &call_bytes(
+                    now,
+                    Request::SubmitProof(SubmitProofRequest {
+                        event: signed.into(),
+                    }),
+                ),
+                Vec::new(),
+            )
+            .response,
+    )
     .expect("response decodes");
     for _ in 0..8 {
         let Response::SignerPending { requests } = &response else {
@@ -111,21 +119,48 @@ async fn open_bridge() -> Bridge<MemHost> {
             });
         }
         now += 1;
-        response = serde_json::from_slice(&bridge.call(&call_bytes(
-            now,
-            Request::SignerReply(SignerReplyRequest { replies }),
-        )))
+        response = serde_json::from_slice(
+            &bridge
+                .call(
+                    &call_bytes(now, Request::SignerReply(SignerReplyRequest { replies })),
+                    Vec::new(),
+                )
+                .response,
+        )
         .expect("response decodes");
     }
     bridge
 }
 
-fuzz_target!(|data: &[u8]| {
+/// The fuzz input: a raw envelope plus the call's binary payloads. Sizes
+/// stay small — the payload path never needs big buffers to reach its
+/// logic, and the fuzzer's time is better spent on shapes.
+#[derive(Arbitrary, Debug)]
+struct Input {
+    envelope: Vec<u8>,
+    payloads: Vec<Vec<u8>>,
+}
+
+fn split(input: Input) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let payloads = input
+        .payloads
+        .into_iter()
+        .take(12)
+        .map(|mut payload| {
+            payload.truncate(2048);
+            payload
+        })
+        .collect();
+    (input.envelope, payloads)
+}
+
+fuzz_target!(|input: Input| {
+    let (envelope, payloads) = split(input);
     runtime().block_on(async move {
         let mut bridge = open_bridge().await;
-        let response = bridge.call(data);
+        let reply = bridge.call(&envelope, payloads);
         let decoded: Response =
-            serde_json::from_slice(&response).expect("call response must decode");
+            serde_json::from_slice(&reply.response).expect("call response must decode");
         let _ = decoded;
     });
 });

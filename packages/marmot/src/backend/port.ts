@@ -20,12 +20,25 @@ export type BridgeHost = {
   commit: (batch: Uint8Array) => void;
 };
 
+/** The answer to one bridge `call`: the encoded response envelope plus the reply's payloads. */
+export type BridgeReply = {
+  /** The encoded `Response` envelope. */
+  response: Uint8Array;
+  /** The reply's binary payloads, indexed by the result's payload references. */
+  payloads: Uint8Array[];
+};
+
 /** One opened bridge session. */
 export type BridgeHandle = {
   /** Open with the encoded config; resolves with the encoded `OpenResponse`. */
   open: (config: Uint8Array) => Promise<Uint8Array>;
-  /** Run one call envelope; resolves with the encoded `Response`. */
-  call: (request: Uint8Array) => Promise<Uint8Array>;
+  /**
+   * Run one call envelope with its binary payloads; resolves with the encoded `Response` and the
+   * reply's payloads. Request payloads are handed over: a backend may transfer them to another
+   * realm (detaching the caller's buffers), so callers must not reuse them after the call. Reply
+   * payloads belong to the caller.
+   */
+  call: (request: Uint8Array, payloads: Uint8Array[]) => Promise<BridgeReply>;
   /** Drain queued session events; resolves with the encoded `DrainResponse`. */
   drain: () => Promise<Uint8Array>;
   /** Release the session. */

@@ -584,29 +584,59 @@ where
     /// `signer_pending` — callers wanting the full client loop use
     /// [`Self::drive`].
     pub fn call_once(&mut self, request: Request) -> Response {
+        self.call_once_with_payloads(request, Vec::new()).0
+    }
+
+    /// [`Self::call_once`] with explicit binary payloads; also returns the
+    /// reply's payloads.
+    pub fn call_once_with_payloads(
+        &mut self,
+        request: Request,
+        payloads: Vec<Vec<u8>>,
+    ) -> (Response, Vec<Vec<u8>>) {
         let envelope = serde_json::to_vec(&CallEnvelope {
             now: self.time(),
             request: serde_json::to_value(&request).expect("request encodes"),
         })
         .expect("envelope encodes");
-        self.call_bytes(&envelope)
+        self.call_bytes_with_payloads(&envelope, payloads)
     }
 
     /// `call` with raw bytes; decodes and leak-scans the response.
     pub fn call_bytes(&mut self, request: &[u8]) -> Response {
-        let bytes = self.bridge.call(request);
-        let response: Response = serde_json::from_slice(&bytes).expect("response decodes");
+        self.call_bytes_with_payloads(request, Vec::new()).0
+    }
+
+    /// [`Self::call_bytes`] with explicit binary payloads; also returns
+    /// the reply's payloads.
+    pub fn call_bytes_with_payloads(
+        &mut self,
+        request: &[u8],
+        payloads: Vec<Vec<u8>>,
+    ) -> (Response, Vec<Vec<u8>>) {
+        let reply = self.bridge.call(request, payloads);
+        let response: Response = serde_json::from_slice(&reply.response).expect("response decodes");
         scan_response(&response);
-        response
+        (response, reply.payloads)
     }
 
     /// The host client loop: answer every `signer_pending` with
     /// `LocalSigner` until the call resolves.
     pub async fn call(&mut self, request: Request) -> Response {
-        let mut response = self.call_once(request);
+        self.call_with_payloads(request, Vec::new()).await.0
+    }
+
+    /// [`Self::call`] with explicit binary payloads; also returns the
+    /// reply's payloads.
+    pub async fn call_with_payloads(
+        &mut self,
+        request: Request,
+        payloads: Vec<Vec<u8>>,
+    ) -> (Response, Vec<Vec<u8>>) {
+        let (mut response, mut reply_payloads) = self.call_once_with_payloads(request, payloads);
         for _ in 0..self.max_signer_rounds {
             let Response::SignerPending { requests } = &response else {
-                return response;
+                return (response, reply_payloads);
             };
             self.signer_rounds += 1;
             let mut replies = Vec::with_capacity(requests.len());
@@ -616,7 +646,10 @@ where
                     result: self.answer(&request.op).await,
                 });
             }
-            response = self.call_once(Request::SignerReply(SignerReplyRequest { replies }));
+            (response, reply_payloads) = self.call_once_with_payloads(
+                Request::SignerReply(SignerReplyRequest { replies }),
+                Vec::new(),
+            );
         }
         panic!("signer loop did not settle")
     }

@@ -9,10 +9,11 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
+use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
 use marmot_ffi::{
-    MkBridge, MkBytes, MkHostVtable, mk_bridge_call, mk_bridge_free, mk_bridge_new, mk_bridge_open,
-    mk_bytes_free,
+    MkBridge, MkBytes, MkHostVtable, MkReply, MkSlice, mk_bridge_call, mk_bridge_free,
+    mk_bridge_new, mk_bridge_open, mk_bytes_free,
 };
 use mk_bridge::protocol::{
     CallEnvelope, Config, OpenResponse, PROTOCOL_VERSION, Request, Response, SignerOp, SignerReply,
@@ -98,16 +99,42 @@ fn take(out: MkBytes) -> Vec<u8> {
 }
 
 /// `mk_bridge_call` wrapper returning the decoded response.
-fn call(handle: *mut MkBridge, request: &[u8]) -> Response {
-    let mut out = MkBytes {
+fn call(handle: *mut MkBridge, request: &[u8], payloads: &[Vec<u8>]) -> Response {
+    let slices: Vec<MkSlice> = payloads
+        .iter()
+        .map(|payload| MkSlice {
+            ptr: payload.as_ptr(),
+            len: payload.len(),
+        })
+        .collect();
+    let empty = MkBytes {
         ptr: ptr::null_mut(),
         len: 0,
     };
+    let mut out = MkReply {
+        response: empty,
+        payload_count: 0,
+        payloads: [empty; marmot_ffi::MK_MAX_PAYLOADS],
+    };
     // SAFETY: `handle` is a live handle owned by the guarded state;
-    // `request` is readable for the call's duration; `out` names valid
-    // `MkBytes` storage.
-    unsafe { mk_bridge_call(handle, request.as_ptr(), request.len(), &mut out) };
-    serde_json::from_slice(&take(out)).expect("call response must decode")
+    // `request` and every payload are readable for the call's duration;
+    // `slices` names `payloads.len()` valid entries; `out` names valid
+    // `MkReply` storage.
+    unsafe {
+        mk_bridge_call(
+            handle,
+            request.as_ptr(),
+            request.len(),
+            slices.as_ptr(),
+            slices.len(),
+            &mut out,
+        )
+    };
+    let response = take(out.response);
+    for index in 0..out.payload_count {
+        let _dropped = take(out.payloads[index]);
+    }
+    serde_json::from_slice(&response).expect("call response must decode")
 }
 
 fn call_envelope(now: u64, request: Request) -> Vec<u8> {
@@ -163,6 +190,7 @@ async fn new_handle() -> *mut MkBridge {
                     event: signed.into(),
                 }),
             ),
+            &[],
         );
         for _ in 0..8 {
             let Response::SignerPending { requests } = &response else {
@@ -179,6 +207,7 @@ async fn new_handle() -> *mut MkBridge {
             response = call(
                 handle,
                 &call_envelope(now, Request::SignerReply(SignerReplyRequest { replies })),
+                &[],
             );
         }
     }
@@ -198,7 +227,24 @@ unsafe impl Send for State {}
 
 const RECYCLE_EVERY: u64 = 256;
 
-fuzz_target!(|data: &[u8]| {
+/// The fuzz input: a raw envelope plus the call's binary payloads, sizes
+/// kept small — the payload logic never needs big buffers.
+#[derive(Arbitrary, Debug)]
+struct Input {
+    envelope: Vec<u8>,
+    payloads: Vec<Vec<u8>>,
+}
+
+fuzz_target!(|input: Input| {
+    let payloads: Vec<Vec<u8>> = input
+        .payloads
+        .into_iter()
+        .take(12)
+        .map(|mut payload| {
+            payload.truncate(2048);
+            payload
+        })
+        .collect();
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     runtime().block_on(async move {
         let state = STATE.get_or_init(|| {
@@ -217,6 +263,6 @@ fuzz_target!(|data: &[u8]| {
             state.handle = new_handle().await;
         }
         state.calls += 1;
-        let _ = call(state.handle, data);
+        let _ = call(state.handle, &input.envelope, &payloads);
     });
 });

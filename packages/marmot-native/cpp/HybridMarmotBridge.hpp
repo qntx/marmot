@@ -35,7 +35,7 @@ public:
 
 public:
   std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> open(const std::shared_ptr<ArrayBuffer>& config) override;
-  std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> call(const std::shared_ptr<ArrayBuffer>& request) override;
+  std::shared_ptr<Promise<CallReply>> call(const std::shared_ptr<ArrayBuffer>& request, const std::vector<std::shared_ptr<ArrayBuffer>>& payloads) override;
   std::shared_ptr<Promise<std::shared_ptr<ArrayBuffer>>> drain() override;
   std::shared_ptr<Promise<void>> close() override;
 

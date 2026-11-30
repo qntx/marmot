@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 
 import {
+  createPayloadReader,
+  createPayloadWriter,
   decodeAttachmentResult,
   decodeAvailability,
+  decodeCall,
   decodeCallValue,
   decodeConfigValue,
   decodeDropReason,
@@ -38,7 +41,7 @@ import {
   encodeOpResult,
   encodeOpenResponse,
   encodeRequest,
-  encodeResponse,
+  encodeResponseValue,
   encodeSemantics,
   encodeSendOutcome,
   encodeSessionEvent,
@@ -46,8 +49,13 @@ import {
   encodeSignerResult,
   encodeWireError,
 } from "../src/backend/codec.ts";
+import type { PayloadReader } from "../src/backend/codec.ts";
+import { DecodeError } from "../src/backend/errors.ts";
+import type { BridgeRequest, BridgeResponse, OpResult } from "../src/backend/protocol.ts";
 import {
   ATTACHMENT_RESULT_TYPES,
+  MAX_PAYLOADS,
+  MAX_PAYLOAD_BYTES,
   AVAILABILITY_VALUES,
   DROP_REASONS,
   ERROR_KINDS,
@@ -72,6 +80,7 @@ import {
   SIGNER_OP_TYPES,
   SIGNER_RESULT_TYPES,
 } from "../src/backend/protocol.ts";
+import { utf8Encode } from "../src/backend/utf8.ts";
 
 const VECTORS = join(import.meta.dirname, "..", "..", "..", "vectors", "bridge");
 const PROTOCOL_RS = join(
@@ -123,10 +132,29 @@ function tagOf(decoded: unknown): string {
   throw new Error("decoded value has no variant tag");
 }
 
+// Payload references round-trip through a one-slot reader/writer pair: wire index 0 decodes
+// to the slot's bytes, which encode back to index 0.
+const payloadless = (): PayloadReader => createPayloadReader([new Uint8Array()]);
+
 const UNION_CASES = [
-  caseOf("request", REQUEST_TYPES, decodeRequest, encodeRequest),
-  caseOf("result", RESULT_TYPES, decodeOpResult, encodeOpResult),
-  caseOf("response", RESPONSE_TYPES, decodeResponseValue, encodeResponse),
+  caseOf(
+    "request",
+    REQUEST_TYPES,
+    (value) => decodeRequest(value, "request", payloadless()),
+    (value: BridgeRequest) => encodeRequest(value, createPayloadWriter().writer),
+  ),
+  caseOf(
+    "result",
+    RESULT_TYPES,
+    (value) => decodeOpResult(value, "result", payloadless()),
+    (value: OpResult) => encodeOpResult(value, createPayloadWriter().writer),
+  ),
+  caseOf(
+    "response",
+    RESPONSE_TYPES,
+    (value) => decodeResponseValue(value, "response", payloadless()),
+    (value: BridgeResponse) => encodeResponseValue(value, createPayloadWriter().writer),
+  ),
   caseOf("open_response", OPEN_RESPONSE_TYPES, decodeOpenResponseValue, encodeOpenResponse),
   caseOf("event", SESSION_EVENT_TYPES, decodeSessionEvent, encodeSessionEvent),
   caseOf("group_change", GROUP_CHANGE_TYPES, decodeGroupChange, encodeGroupChange),
@@ -203,8 +231,32 @@ describe("bridge wire vectors", () => {
     expect(encodeConfigValue(decodeConfigValue(parsed))).toStrictEqual(parsed);
   });
 
+  test("payload cases reject with a payload decode error", () => {
+    const parsed = vector("payloads");
+    const limits = parsed["limits"] as { max_payloads: number; max_payload_bytes: number };
+    expect(MAX_PAYLOADS).toBe(limits.max_payloads);
+    expect(MAX_PAYLOAD_BYTES).toBe(limits.max_payload_bytes);
+    const now = { unix_ms: "0", monotonic_ms: "0" };
+    for (const entry of parsed["cases"] as Array<{
+      name: string;
+      request: unknown;
+      payload_lengths: number[];
+    }>) {
+      const bytes = utf8Encode(JSON.stringify({ now, request: entry.request }));
+      const payloads = entry.payload_lengths.map((length) => new Uint8Array(length));
+      let thrown: unknown;
+      try {
+        decodeCall(bytes, payloads);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown instanceof DecodeError).toBe(true);
+    }
+  });
+
   test("call round-trips", () => {
     const parsed: unknown = JSON.parse(readFileSync(join(VECTORS, "call.json"), "utf8"));
-    expect(encodeCallValue(decodeCallValue(parsed))).toStrictEqual(parsed);
+    const envelope = decodeCallValue(parsed, "call", payloadless());
+    expect(encodeCallValue(envelope, createPayloadWriter().writer)).toStrictEqual(parsed);
   });
 });

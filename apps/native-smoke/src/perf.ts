@@ -14,7 +14,7 @@ import type { GroupSnapshot, NostrEvent, SendOutcome, Signer } from "@qntx/marmo
 import type { KvDriver } from "@qntx/marmot/storage";
 import { localLocks, sqliteKv } from "@qntx/marmot/storage";
 import { fakeRelay, manualClock, memoryKv } from "@qntx/marmot/testing";
-import type { FakeRelay, ManualClock } from "@qntx/marmot/testing";
+import type { FakeRelayNetwork, ManualClock } from "@qntx/marmot/testing";
 import { load } from "@qntx/marmot-native";
 
 import { hexToBytes } from "./b64.ts";
@@ -25,6 +25,8 @@ import type { RunParams } from "./params.ts";
 import { testSigner } from "./signer.ts";
 
 const RELAY = "wss://relay.example";
+const BLOB = "https://blob.example/";
+const MEDIA_V2 = 0x80_0b;
 
 type Member = {
   name: string;
@@ -88,7 +90,7 @@ function timedSigner(secret?: Uint8Array): { signer: Signer; spentMs: () => numb
 }
 
 class Bench {
-  readonly relay: FakeRelay = fakeRelay();
+  readonly relay: FakeRelayNetwork = fakeRelay();
   private readonly backend = load();
   private readonly cipher = chachaCipher(crypto.getRandomValues(new Uint8Array(32)));
   private readonly lock = localLocks();
@@ -121,6 +123,7 @@ class Bench {
 
   /** The host delivery loop: publish everything gated, drain the sender's events. */
   async publish(member: Member): Promise<number> {
+    const port = this.relay.port(member.name);
     let published = 0;
     for (let pass = 0; pass < 64; pass += 1) {
       await member.engine.whenDurable();
@@ -129,7 +132,10 @@ class Bench {
         break;
       }
       for (const item of items) {
-        await member.engine.reportPublish(item.id, this.relay.publish(item));
+        const results = await Promise.all(
+          item.relays.map(async (relay) => ({ relay, status: await port.publish(relay, item.event) })),
+        );
+        await member.engine.reportPublish(item.id, results);
         published += 1;
       }
     }
@@ -552,6 +558,121 @@ async function memrecv(params: RunParams): Promise<Record<string, unknown>> {
   };
 }
 
+/** `encrypted-media-v2` policy bytes for a `blossom-v1`-only group over `BLOB` (all parts < 64 B). */
+function mediaPolicy(): Uint8Array {
+  const text = new TextEncoder();
+  const vector = (bytes: Uint8Array): number[] => [bytes.length, ...bytes];
+  const kind = text.encode("blossom-v1");
+  const endpoints = [...vector(kind), ...vector(text.encode(BLOB))];
+  return new Uint8Array([
+    ...vector(text.encode("encrypted-media-v2")),
+    ...vector(new Uint8Array(vector(kind))),
+    ...vector(new Uint8Array(endpoints)),
+  ]);
+}
+
+function randomBytes(size: number): Uint8Array {
+  const out = new Uint8Array(size);
+  for (let offset = 0; offset < size; offset += 65_536) {
+    crypto.getRandomValues(out.subarray(offset, Math.min(size, offset + 65_536)));
+  }
+  return out;
+}
+
+/**
+ * JS-thread responsiveness over one span: a 5 ms interval timer records the largest gap between
+ * consecutive ticks (and between the span's edges and the nearest tick). With the engine on its
+ * own thread the gap is what the JS thread itself spends — envelope encoding, buffer copies.
+ */
+async function lagProbed<T>(body: () => Promise<T>): Promise<{ value: T; ms: number; maxGapMs: number }> {
+  let last = performance.now();
+  let maxGap = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    maxGap = Math.max(maxGap, now - last);
+    last = now;
+  }, 5);
+  const started = performance.now();
+  try {
+    const value = await body();
+    const ms = performance.now() - started;
+    maxGap = Math.max(maxGap, performance.now() - last);
+    return { value, ms, maxGapMs: maxGap };
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/**
+ * Attachments: A seals a random `size`-byte attachment and sends it as a media message, B ingests
+ * it and opens the attachment. Measured spans are the `sealAttachment` and `openAttachment` calls;
+ * each also reports the JS thread's largest timer gap inside the span.
+ */
+async function media(params: RunParams): Promise<Record<string, unknown>> {
+  const bench = new Bench(params.run);
+  const a = await bench.member("media-a", "sqlite");
+  const b = await bench.member("media-b", "sqlite");
+  await bench.identity(a);
+  await bench.identity(b);
+  const created = await a.engine.createGroup({
+    name: "media",
+    description: "",
+    relays: [RELAY],
+    invitees: [bench.invitee(b.signer.pubkey)],
+    components: [{ componentId: MEDIA_V2, data: mediaPolicy() }],
+  });
+  const group = created.id;
+  const route = routeOf(created);
+  await bench.publish(a);
+  await b.engine.ingest(bench.relay.welcomesFor(b.signer.pubkey));
+  await bench.sync(b, route);
+  await bench.sync(a, route);
+  const rows: Array<Record<string, unknown>> = [];
+  for (const size of params.sizes) {
+    for (let rep = 0; rep < params.reps; rep += 1) {
+      const plaintext = randomBytes(size);
+      const seal = await lagProbed(async () =>
+        a.engine.sealAttachment(group, {
+          plaintext,
+          mediaType: "image/png",
+          filename: `bench-${rep}.png`,
+          dim: undefined,
+          thumbhash: undefined,
+        }),
+      );
+      a.clock.advance(1000);
+      await a.engine.sendMedia(group, "", [
+        { handle: seal.value.handle, locators: [{ kind: "blossom-v1", value: `${BLOB}${seal.value.ciphertextSha256}` }] },
+      ]);
+      await bench.publish(a);
+      await b.engine.ingest(bench.relay.groupEvents(route, b.name));
+      const events = await b.engine.drain();
+      const message = events.flatMap((event) => (event.type === "message_received" ? [event.message] : [])).find((m) => m.attachments.length > 0);
+      const attachment = message?.attachments[0];
+      if (message === undefined || attachment?.type !== "ok") {
+        throw new Error("media message not received");
+      }
+      await b.engine.acknowledgeMessages([message.transportId]);
+      const opened = await lagProbed(async () =>
+        b.engine.openAttachment(group, message.transportId, attachment.reference, seal.value.ciphertext),
+      );
+      if (opened.value.length !== size) {
+        throw new Error("opened plaintext length mismatch");
+      }
+      rows.push({
+        size,
+        sealMs: round(seal.ms),
+        sealMaxJsGapMs: round(seal.maxGapMs),
+        openMs: round(opened.ms),
+        openMaxJsGapMs: round(opened.maxGapMs),
+      });
+      await milestone(params, { phase: "rep", size, rep });
+    }
+  }
+  await bench.close([a, b]);
+  return { case: "media", sizes: params.sizes, reps: params.reps, rows };
+}
+
 const CASES: Record<string, (params: RunParams) => Promise<Record<string, unknown>>> = {
   kp,
   ingest500,
@@ -559,6 +680,7 @@ const CASES: Record<string, (params: RunParams) => Promise<Record<string, unknow
   send,
   memgen,
   memrecv,
+  media,
 };
 
 export async function runPerfMode(params: RunParams): Promise<Record<string, unknown>> {

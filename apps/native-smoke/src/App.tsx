@@ -51,7 +51,7 @@ export function App() {
         setStatus(`${params.mode} ok`);
       } catch (error) {
         try {
-          await post(`/${params.run}/result`, { ...base, ok: false, error: String(error) });
+          await post(`/${params.run}/result`, { ...base, ok: false, error: error instanceof Error ? (error.stack ?? String(error)) : String(error) });
         } catch {
           // The collector being unreachable is itself a driver-visible failure.
         }

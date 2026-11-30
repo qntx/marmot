@@ -14,10 +14,12 @@ and never returns `Result` or panics:
 - `open(config)` — decode the open config (`protocol_version`, `account`,
   `now`, `allow_loopback`, `client_name`), load durable rows through
   `Host::load`, and answer `ready`, `needs_account_proof` or `error`.
-- `call(request)` — `{now, request}` envelopes; one request variant per
-  `Session` surface. Engine work that awaits an `AccountSigner` operation
-  suspends mid-call: the response is `signer_pending` listing numbered
-  `SignerRequest`s, and the host resumes with `signer_reply`.
+- `call(request, payloads)` — `{now, request}` envelopes plus the call's
+  binary payloads; one request variant per `Session` surface. Engine work
+  that awaits an `AccountSigner` operation suspends mid-call: the response
+  is `signer_pending` listing numbered `SignerRequest`s, and the host
+  resumes with `signer_reply`. The answer is a `Reply`: the encoded
+  response envelope plus the reply's binary payloads.
 - `drain()` — the queued session events (`message_received`,
   `group_state_changed`, `publish_resolved`, ...).
 - `close()` — release the session.
@@ -44,7 +46,7 @@ reopened from durable rows.
 
 ## Protocol
 
-`PROTOCOL_VERSION = 10`. Requests over `MAX_REQUEST_BYTES` (64 MiB) are
+`PROTOCOL_VERSION = 11`. Requests over `MAX_REQUEST_BYTES` (64 MiB) are
 refused with `too_large`. Encoding rules: UTF-8 JSON; bytes as lowercase hex;
 `u64` as decimal strings; `u8`/`u16`/`u32` as JSON numbers; options always
 emitted and decoding to `null`; internally-tagged enums with snake_case
@@ -53,6 +55,39 @@ surfaced — decode failures map to `invalid_request` with a fixed reason
 label. Any change to an existing message's shape bumps `PROTOCOL_VERSION`;
 every protocol variant has a canonical encoding in `vectors/bridge` (see
 `vectors/bridge/README.md`), replayed by `tests/vectors.rs`.
+
+## Binary payloads
+
+Bulk byte fields never hex-encode into the envelope. Exactly four fields
+are **payload references** — a JSON number indexing the call's or the
+reply's payload list:
+
+| Message                    | Field                  | Direction     |
+| -------------------------- | ---------------------- | ------------- |
+| `seal_attachment` request  | `attachment.plaintext` | host → bridge |
+| `open_attachment` request  | `ciphertext`           | host → bridge |
+| `sealed_attachment` result | `ciphertext`           | bridge → host |
+| `attachment` result        | `plaintext`            | bridge → host |
+
+Rules:
+
+- Every request payload is referenced exactly once. An index out of range,
+  a second reference to the same index, an unreferenced payload, or any
+  payload on a request type without payload fields is
+  `invalid_request { reason: "payload" }` — checked before the request
+  touches session state.
+- At most `MAX_PAYLOADS = 8` payloads per call; more is
+  `invalid_request { reason: "payload" }`.
+- The sum of a call's request payload bytes is bounded by
+  `MAX_PAYLOAD_BYTES` (64 MiB) — `too_large` — checked from the lengths
+  alone before any copy. `payload_bounds_error(lengths)` is exported so
+  shells (`mk-wasm`, `mk-ffi`) reject oversized calls before copying a
+  single payload byte.
+- `seal_attachment` refuses a plaintext whose ciphertext (plaintext plus
+  the 16-byte tag) would exceed `MAX_PAYLOAD_BYTES`, so every sealed blob
+  fits a peer's `open_attachment`.
+- Result payloads are indexed in order from 0; error and `signer_pending`
+  responses carry no payloads, and `open`/`drain` carry none.
 
 `monotonic_ms` may never regress across calls (`clock_regressed`). Signer
 operations are numbered per bridge and answered exactly once each

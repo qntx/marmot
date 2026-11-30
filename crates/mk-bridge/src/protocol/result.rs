@@ -3,7 +3,7 @@
 use mk_core as core;
 use serde::{Deserialize, Serialize};
 
-use super::ser::{hex_bytes, hex_bytes_seq, hex_str, opt_u64_str};
+use super::ser::{hex_bytes_seq, hex_str, opt_u64_str};
 use super::types::{
     Event, GroupSnapshot, InputReport, KeyPackageInfo, Outbound, PublishResolution, ReaddOutcome,
     RejoinOffer, SendOutcome, SentEvent,
@@ -115,12 +115,11 @@ pub struct MessageSentResult {
 }
 
 /// `seal_attachment` result: the blob to upload plus the send-time handle.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SealedAttachmentResult {
-    /// The encrypted blob, hex.
-    #[serde(with = "hex_bytes")]
-    pub ciphertext: Vec<u8>,
+    /// Index of the reply payload holding the encrypted blob.
+    pub ciphertext: super::types::Payload,
     /// SHA-256 of `ciphertext`, hex.
     #[serde(with = "hex_str")]
     pub ciphertext_sha256: [u8; 32],
@@ -129,12 +128,11 @@ pub struct SealedAttachmentResult {
 }
 
 /// `open_attachment` result.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentData {
-    /// The decrypted plaintext, hex.
-    #[serde(with = "hex_bytes")]
-    pub plaintext: Vec<u8>,
+    /// Index of the reply payload holding the decrypted plaintext.
+    pub plaintext: super::types::Payload,
 }
 
 /// `ingest` result.

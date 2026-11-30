@@ -50,6 +50,48 @@ pub struct MkBytes {
     pub len: usize,
 }
 
+/// Maximum number of binary payloads one `mk_bridge_call` carries;
+/// mirrors `mk_bridge::MAX_PAYLOADS` (compile-time checked below).
+pub const MK_MAX_PAYLOADS: usize = 8;
+
+const _: () = assert!(
+    MK_MAX_PAYLOADS == mk_bridge::MAX_PAYLOADS,
+    "MK_MAX_PAYLOADS mirrors mk_bridge::MAX_PAYLOADS"
+);
+
+/// A caller-owned input byte slice: one binary payload of a
+/// `mk_bridge_call`.
+///
+/// Follows the `input_slice` contract: `ptr` must name a readable buffer
+/// of `len` bytes for the call's duration, and may be null only when
+/// `len` is 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkSlice {
+    /// Buffer start.
+    pub ptr: *const u8,
+    /// Buffer length in bytes.
+    pub len: usize,
+}
+
+/// The `mk_bridge_call` reply: the encoded response envelope plus the
+/// reply's binary payloads.
+///
+/// Only the first `payload_count` entries of `payloads` are valid; the
+/// rest are zeroed. Every valid `MkBytes` — the response and each
+/// payload — is owned by the caller and released exactly once with
+/// `mk_bytes_free`. On error responses `payload_count` is 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct MkReply {
+    /// The encoded response envelope.
+    pub response: MkBytes,
+    /// How many `payloads` entries are valid.
+    pub payload_count: usize,
+    /// The reply's binary payloads; only `[0, payload_count)` is valid.
+    pub payloads: [MkBytes; MK_MAX_PAYLOADS],
+}
+
 /// The host storage callbacks every handle drives on its engine thread.
 ///
 /// `mk_bridge_new` copies the vtable; `ctx` is passed back verbatim to
@@ -221,6 +263,20 @@ fn engine_main(
                 }
                 break;
             }
+            Job::Call {
+                request,
+                payloads,
+                reply,
+            } => {
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    execute_call(&runtime, &mut bridge, &request, payloads)
+                }));
+                let value = outcome.unwrap_or_else(|_| mk_bridge::Reply {
+                    response: poison_job(&mut bridge, phase),
+                    payloads: Vec::new(),
+                });
+                let _reply_sent = reply.send(value);
+            }
             job => {
                 let reply = job.reply_sender();
                 let outcome =
@@ -279,7 +335,6 @@ fn execute(
         tokio::task::yield_now().await;
         match (bridge.as_mut(), job) {
             (Some(bridge), Job::Open { request, .. }) => bridge.open(request),
-            (Some(bridge), Job::Call { request, .. }) => bridge.call(request),
             (Some(bridge), Job::Drain { .. }) => bridge.drain(),
             #[cfg(feature = "test-panic")]
             (Some(_), Job::Panic { .. }) => {
@@ -292,6 +347,26 @@ fn execute(
                 site: "job".to_owned(),
             }),
         }
+    })
+}
+
+/// Run one `mk_bridge_call` job inside the runtime: the payloads move
+/// into the bridge unmodified and the reply's payloads come back out.
+fn execute_call(
+    runtime: &tokio::runtime::Runtime,
+    bridge: &mut Option<Bridge<FfiHost>>,
+    request: &[u8],
+    payloads: Vec<Vec<u8>>,
+) -> mk_bridge::Reply {
+    runtime.block_on(async {
+        tokio::task::yield_now().await;
+        bridge.as_mut().map_or_else(
+            || mk_bridge::Reply {
+                response: encode_error(&BridgeError::Poisoned),
+                payloads: Vec::new(),
+            },
+            |bridge| bridge.call(request, payloads),
+        )
     })
 }
 
@@ -339,24 +414,60 @@ fn input_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], BridgeError> 
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
+/// Leak `bytes` into an owned `MkBytes` the caller releases with
+/// `mk_bytes_free`.
+fn leak_bytes(bytes: Vec<u8>) -> MkBytes {
+    let mut boxed = std::mem::ManuallyDrop::new(bytes.into_boxed_slice());
+    MkBytes {
+        ptr: boxed.as_mut_ptr(),
+        len: boxed.len(),
+    }
+}
+
 /// Hand `bytes` to the caller as an owned `MkBytes`; a null `out` drops
 /// the result.
 fn write_out(out: *mut MkBytes, bytes: Vec<u8>) {
     if out.is_null() {
         return;
     }
-    let mut boxed = std::mem::ManuallyDrop::new(bytes.into_boxed_slice());
-    let leaked = MkBytes {
-        ptr: boxed.as_mut_ptr(),
-        len: boxed.len(),
-    };
+    let leaked = leak_bytes(bytes);
     // SAFETY: caller contract — `out` names writable `MkBytes` storage.
     unsafe { ptr::write(out, leaked) }
 }
 
-/// The shared open/call path: validate, dispatch, map the outcome to an
+/// Hand a call `Reply` to the caller as an owned `MkReply`; a null `out`
+/// drops the whole reply.
+fn write_out_reply(out: *mut MkReply, reply: mk_bridge::Reply) {
+    if out.is_null() {
+        return;
+    }
+    let empty = MkBytes {
+        ptr: ptr::null_mut(),
+        len: 0,
+    };
+    let mut payloads = [empty; MK_MAX_PAYLOADS];
+    let mut count = 0usize;
+    for (index, payload) in reply.payloads.into_iter().enumerate() {
+        // Reply payloads are protocol-bounded well below MK_MAX_PAYLOADS;
+        // an excess entry is dropped rather than leaked.
+        let Some(slot) = payloads.get_mut(index) else {
+            break;
+        };
+        *slot = leak_bytes(payload);
+        count += 1;
+    }
+    let leaked = MkReply {
+        response: leak_bytes(reply.response),
+        payload_count: count,
+        payloads,
+    };
+    // SAFETY: caller contract — `out` names writable `MkReply` storage.
+    unsafe { ptr::write(out, leaked) }
+}
+
+/// The shared open path: validate, dispatch, map the outcome to an
 /// encoded envelope.
-fn request_bytes(engine: Option<Arc<Engine>>, ptr: *const u8, len: usize, call: bool) -> Vec<u8> {
+fn request_bytes(engine: Option<Arc<Engine>>, ptr: *const u8, len: usize) -> Vec<u8> {
     let Some(engine) = engine else {
         return encode_error(&BridgeError::NotOpen);
     };
@@ -364,14 +475,7 @@ fn request_bytes(engine: Option<Arc<Engine>>, ptr: *const u8, len: usize, call: 
         Ok(slice) => slice.to_vec(),
         Err(error) => return encode_error(&error),
     };
-    let make = |reply: Sender<Vec<u8>>| {
-        if call {
-            Job::Call { request, reply }
-        } else {
-            Job::Open { request, reply }
-        }
-    };
-    match engine.submit(make) {
+    match engine.submit(|reply: Sender<Vec<u8>>| Job::Open { request, reply }) {
         Ok(bytes) => bytes,
         Err(Phase::Poisoned) => encode_error(&BridgeError::Poisoned),
         Err(_) => encode_error(&BridgeError::Closed),
@@ -442,31 +546,108 @@ pub unsafe extern "C" fn mk_bridge_open(
     out: *mut MkBytes,
 ) {
     let engine = engine_of(handle);
-    let bytes = catch_unwind(AssertUnwindSafe(|| {
-        request_bytes(engine.clone(), ptr, len, false)
-    }))
-    .unwrap_or_else(|_| poison_outside(engine.as_ref()));
+    let bytes = catch_unwind(AssertUnwindSafe(|| request_bytes(engine.clone(), ptr, len)))
+        .unwrap_or_else(|_| poison_outside(engine.as_ref()));
     write_out(out, bytes);
 }
 
-/// Dispatch one `call` envelope; writes the encoded response to `out`.
+/// A `mk_bridge_call` answer with no payloads, for every error path.
+fn error_reply(error: &BridgeError) -> mk_bridge::Reply {
+    mk_bridge::Reply {
+        response: encode_error(error),
+        payloads: Vec::new(),
+    }
+}
+
+/// The `mk_bridge_call` body: validate the inputs, check payload bounds
+/// on the lengths before copying anything, copy, dispatch.
+fn call_reply(
+    engine: Option<Arc<Engine>>,
+    ptr: *const u8,
+    len: usize,
+    payloads: *const MkSlice,
+    payload_count: usize,
+) -> mk_bridge::Reply {
+    let Some(engine) = engine else {
+        return error_reply(&BridgeError::NotOpen);
+    };
+    // Over-count calls are refused before the slice array is ever read.
+    if payload_count > MK_MAX_PAYLOADS {
+        return error_reply(&BridgeError::InvalidRequest {
+            reason: "payload".to_owned(),
+        });
+    }
+    if payload_count > 0 && payloads.is_null() {
+        return error_reply(&BridgeError::InvalidRequest {
+            reason: "payload".to_owned(),
+        });
+    }
+    let slices: &[MkSlice] = if payload_count == 0 {
+        &[]
+    } else {
+        // SAFETY: caller contract — a non-null `payloads` names
+        // `payload_count` readable `MkSlice` entries for the call's duration.
+        unsafe { std::slice::from_raw_parts(payloads, payload_count) }
+    };
+    if let Some(error) = mk_bridge::payload_bounds_error(slices.iter().map(|slice| slice.len)) {
+        return mk_bridge::Reply {
+            response: error,
+            payloads: Vec::new(),
+        };
+    }
+    let request = match input_slice(ptr, len) {
+        Ok(slice) => slice.to_vec(),
+        Err(error) => return error_reply(&error),
+    };
+    let mut copied = Vec::with_capacity(slices.len());
+    for slice in slices {
+        match input_slice(slice.ptr, slice.len) {
+            Ok(bytes) => copied.push(bytes.to_vec()),
+            Err(error) => return error_reply(&error),
+        }
+    }
+    match engine.submit_call(|reply| Job::Call {
+        request,
+        payloads: copied,
+        reply,
+    }) {
+        Ok(reply) => reply,
+        Err(Phase::Poisoned) => error_reply(&BridgeError::Poisoned),
+        Err(_) => error_reply(&BridgeError::Closed),
+    }
+}
+
+/// Dispatch one `call` envelope with its binary payloads; writes the
+/// response envelope and the reply's payloads to `out`.
+///
+/// `payloads` may be null only when `payload_count` is 0; each slice
+/// follows the `input_slice` contract. When `payload_count` exceeds
+/// `MK_MAX_PAYLOADS` the slices are not read and the encoded payload
+/// error is returned. On every path `out` receives a valid response and
+/// payload count (0 on errors); only `[0, payload_count)` entries are
+/// valid and each valid `MkBytes` is released with `mk_bytes_free`.
 ///
 /// # Safety
 ///
-/// Same contract as `mk_bridge_open`.
+/// Same contract as `mk_bridge_open`, plus the payload contract above.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mk_bridge_call(
     handle: *mut MkBridge,
     ptr: *const u8,
     len: usize,
-    out: *mut MkBytes,
+    payloads: *const MkSlice,
+    payload_count: usize,
+    out: *mut MkReply,
 ) {
     let engine = engine_of(handle);
-    let bytes = catch_unwind(AssertUnwindSafe(|| {
-        request_bytes(engine.clone(), ptr, len, true)
+    let reply = catch_unwind(AssertUnwindSafe(|| {
+        call_reply(engine.clone(), ptr, len, payloads, payload_count)
     }))
-    .unwrap_or_else(|_| poison_outside(engine.as_ref()));
-    write_out(out, bytes);
+    .unwrap_or_else(|_| mk_bridge::Reply {
+        response: poison_outside(engine.as_ref()),
+        payloads: Vec::new(),
+    });
+    write_out_reply(out, reply);
 }
 
 /// Drain queued session events; writes the encoded drain response to

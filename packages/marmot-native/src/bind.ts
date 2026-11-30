@@ -46,7 +46,21 @@ export function bindMarmotNative(native: MarmotNative): Backend {
       });
       return {
         open: async (config) => guard(async () => bridge.open(asArrayBuffer(config))),
-        call: async (request) => guard(async () => bridge.call(asArrayBuffer(request))),
+        call: async (request, payloads) => {
+          if (poisoned) {
+            return { response: POISONED, payloads: [] };
+          }
+          try {
+            const reply = await bridge.call(asArrayBuffer(request), payloads.map(asArrayBuffer));
+            return {
+              response: new Uint8Array(reply.response),
+              payloads: reply.payloads.map((buffer) => new Uint8Array(buffer)),
+            };
+          } catch {
+            poisoned = true;
+            return { response: POISONED, payloads: [] };
+          }
+        },
         drain: async () => guard(async () => bridge.drain()),
         close: async () => {
           if (poisoned) {

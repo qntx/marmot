@@ -18,7 +18,7 @@ export type BridgeClass = new (
   commit: (batch: Uint8Array) => void,
 ) => {
   open: (config: Uint8Array) => Uint8Array;
-  call: (request: Uint8Array) => Uint8Array;
+  call: (request: Uint8Array, payloads: Uint8Array[]) => Uint8Array[];
   drain: () => Uint8Array;
   close: () => void;
   free: () => void;
@@ -43,6 +43,17 @@ export function createBackend(Bridge: BridgeClass): Backend {
       return POISONED;
     }
   };
+  const guardArray = (body: () => Uint8Array[]): Uint8Array[] => {
+    if (poisoned) {
+      return [];
+    }
+    try {
+      return body();
+    } catch {
+      poisoned = true;
+      return [];
+    }
+  };
   return {
     name: "marmot-wasm",
     create: (host: BridgeHost): BridgeHandle => {
@@ -65,9 +76,15 @@ export function createBackend(Bridge: BridgeClass): Backend {
           await Promise.resolve();
           return guard(() => inner.open(config));
         },
-        call: async (request) => {
+        call: async (request, payloads) => {
           await Promise.resolve();
-          return guard(() => inner.call(request));
+          const out = guardArray(() => inner.call(request, payloads));
+          const [response, ...rest] = out;
+          if (response === undefined) {
+            poisoned = true;
+            return { response: POISONED, payloads: [] };
+          }
+          return { response, payloads: rest };
         },
         drain: async () => {
           await Promise.resolve();

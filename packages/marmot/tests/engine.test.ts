@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 
 import {
-  decodeCallValue,
+  decodeCall,
   decodeConfigValue,
   encodeDrainResponse,
   encodeOpenResponse,
@@ -196,11 +196,11 @@ function fakeBackend(script: Script): {
               : (scripted ?? { type: "ready", account: ACCOUNT });
           return wire(encodeOpenResponse(response));
         },
-        call: async (bytes) => {
-          const { request } = decodeCallValue(parse(bytes));
+        call: async (bytes, payloads) => {
+          const { request } = decodeCall(bytes, payloads);
           calls.push(request);
           const response = await (script.onCall?.(request, host) ?? DONE);
-          return wire(encodeResponse(response));
+          return encodeResponse(response);
         },
         drain: async () => {
           await Promise.resolve();
@@ -250,6 +250,59 @@ function signer(overrides?: Partial<Signer>): Signer {
     nip44Decrypt: async () => Promise.resolve("plain"),
     ...overrides,
   };
+}
+
+/** A fake backend serving seal/open attachment ops, recording the payload objects it decodes. */
+function mediaBackend(ciphertext: Uint8Array): {
+  backend: Backend;
+  seen: Uint8Array[];
+  envelopeSizes: number[];
+} {
+  const seen: Uint8Array[] = [];
+  const envelopeSizes: number[] = [];
+  const onCall = async (bytes: Uint8Array, payloads: Uint8Array[]): Promise<BridgeResponse> => {
+    await Promise.resolve();
+    envelopeSizes.push(bytes.byteLength);
+    const { request } = decodeCall(bytes, payloads);
+    if (request.type === "seal_attachment") {
+      seen.push(request.attachment.plaintext);
+      return {
+        type: "ok",
+        result: {
+          type: "sealed_attachment",
+          ciphertext,
+          ciphertextSha256: "c".repeat(64),
+          handle: 1,
+        },
+      };
+    }
+    if (request.type === "open_attachment") {
+      seen.push(request.ciphertext);
+      return { type: "ok", result: { type: "attachment", plaintext: request.ciphertext } };
+    }
+    return DONE;
+  };
+  const backend: Backend = {
+    name: "fake",
+    create: () => ({
+      open: async () => {
+        await Promise.resolve();
+        return wire(encodeOpenResponse({ type: "ready", account: ACCOUNT }));
+      },
+      call: async (bytes, payloads) => {
+        await Promise.resolve();
+        return encodeResponse(await onCall(bytes, payloads));
+      },
+      drain: async () => {
+        await Promise.resolve();
+        return wire(encodeDrainResponse({ type: "events", events: [] }));
+      },
+      close: async () => {
+        await Promise.resolve();
+      },
+    }),
+  };
+  return { backend, seen, envelopeSizes };
 }
 
 describe("Engine", () => {
@@ -638,5 +691,76 @@ describe("Engine", () => {
     await ticking;
     await engine.whenDurable();
     await engine.close();
+  });
+
+  test("seal/open round trip hands payloads over by reference", async () => {
+    const ciphertext = new Uint8Array([9, 8, 7]);
+    const { backend, seen, envelopeSizes } = mediaBackend(ciphertext);
+    const engine = await Engine.open({ backend, kv: memoryKv(), clock, signer: signer() });
+    const plaintext = new Uint8Array(Array.from({ length: 64 }, (_, i) => i));
+    const sealed = await engine.sealAttachment("d".repeat(64), {
+      plaintext,
+      mediaType: "image/png",
+      filename: "a.png",
+      dim: undefined,
+      thumbhash: undefined,
+    });
+    // The exact buffer object crosses the bridge — no copy, and the envelope carries
+    // a small index, not 128 hex characters.
+    expect(seen[0]).toBe(plaintext);
+    expect(envelopeSizes[0]).toBeLessThan(400);
+    expect(sealed.ciphertext).toBe(ciphertext);
+    const opened = await engine.openAttachment(
+      "d".repeat(64),
+      "e".repeat(64),
+      {
+        locators: [],
+        ciphertextSha256: "c".repeat(64),
+        plaintextSha256: "c".repeat(64),
+        nonce: "f".repeat(24),
+        mediaType: "image/png",
+        filename: "a.png",
+        dim: undefined,
+        thumbhash: undefined,
+      },
+      ciphertext,
+    );
+    expect(seen[1]).toBe(ciphertext);
+    expect(opened).toBe(ciphertext);
+    await engine.close();
+  });
+
+  test("a protocol mismatch at open surfaces protocol_version_mismatch", async () => {
+    const backend: Backend = {
+      name: "fake",
+      create: () => ({
+        open: async () => {
+          await Promise.resolve();
+          return wire(
+            encodeOpenResponse({
+              type: "error",
+              error: { kind: "protocol_version_mismatch", expected: 10, got: 11 },
+            }),
+          );
+        },
+        call: async () => {
+          await Promise.resolve();
+          return encodeResponse(DONE);
+        },
+        drain: async () => {
+          await Promise.resolve();
+          return wire(encodeDrainResponse({ type: "events", events: [] }));
+        },
+        close: async () => Promise.resolve(),
+      }),
+    };
+    let failure: unknown;
+    try {
+      await Engine.open({ backend, kv: memoryKv(), clock, signer: signer() });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(BridgeError);
+    expect((failure as BridgeError).kind).toBe("protocol_version_mismatch");
   });
 });

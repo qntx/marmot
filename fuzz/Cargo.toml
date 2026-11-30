@@ -14,7 +14,7 @@ cargo-fuzz = true
 non_kebab_case_bins = "allow"
 
 [dependencies]
-libfuzzer-sys = "0.4"
+libfuzzer-sys = { version = "0.4", features = ["arbitrary-derive"] }
 mk-bridge     = { path = "../crates/mk-bridge" }
 mk-core       = { path = "../crates/mk-core", features = ["testing"] }
 mk-ffi        = { path = "../crates/mk-ffi" }
@@ -111,6 +111,12 @@ doc  = false
 [[bin]]
 name = "key_package_selection"
 path = "fuzz_targets/key_package_selection.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "bridge_payloads"
+path = "fuzz_targets/bridge_payloads.rs"
 test = false
 doc  = false
 

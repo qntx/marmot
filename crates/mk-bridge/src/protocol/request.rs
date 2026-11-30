@@ -247,9 +247,8 @@ pub struct OpenAttachmentRequest {
     pub message: [u8; 32],
     /// The validated `imeta` reference.
     pub reference: MediaReference,
-    /// The downloaded ciphertext blob, hex.
-    #[serde(with = "hex_bytes")]
-    pub ciphertext: Vec<u8>,
+    /// Index of the payload holding the downloaded ciphertext blob.
+    pub ciphertext: super::types::Payload,
 }
 
 /// Admit inbound transport events.
@@ -514,4 +513,17 @@ pub enum Request {
     DeclineRejoin(DeclineRejoinRequest),
     /// Remove a stuck member and re-invite it on confirm.
     ReaddMember(ReaddMemberRequest),
+}
+
+impl Request {
+    /// The payload references the request carries, in field order.
+    /// Requests without payload fields carry none; every other payload in
+    /// the call is a protocol violation.
+    pub(crate) fn payload_indices(&self) -> Vec<super::types::Payload> {
+        match self {
+            Self::SealAttachment(args) => vec![args.attachment.plaintext],
+            Self::OpenAttachment(args) => vec![args.ciphertext],
+            _ => Vec::new(),
+        }
+    }
 }

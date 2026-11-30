@@ -160,9 +160,10 @@ const PERF_DEFAULTS: Record<string, Record<string, string>> = {
   send: { messages: "2003", windows: "10,500,2000" },
   memgen: { members: "200", messages: "10000" },
   memrecv: {},
+  media: { reps: "3", sizes: "4194304,20971520" },
 };
 
-const PERF_CASES = ["kp", "ingest500", "add50", "send", "memgen", "memrecv"];
+const PERF_CASES = ["kp", "ingest500", "add50", "send", "memgen", "memrecv", "media"];
 
 export type MemSource = { source: string; db: string; key: string; secret: string };
 

@@ -188,7 +188,7 @@
   "type": "leave"
  },
  "open_attachment": {
-  "ciphertext": "99",
+  "ciphertext": 0,
   "group": "dead",
   "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "reference": {
@@ -266,7 +266,7 @@
    "dim": null,
    "filename": "a.png",
    "media_type": "image/png",
-   "plaintext": "0102",
+   "plaintext": 0,
    "thumbhash": null
   },
   "group": "dead",

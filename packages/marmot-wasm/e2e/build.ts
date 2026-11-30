@@ -29,11 +29,17 @@ async function bundle(entrypoint: string, name: string): Promise<string> {
 // bare @qntx/marmot imports resolve for the browser.
 const harness = await bundle("harness/index.ts", "harness.js");
 const clientHarness = await bundle("harness/client.ts", "client-harness.js");
+const mediaHarness = await bundle("harness/media.ts", "media-harness.js");
+const backendWorker = await bundle("harness/backend-worker.ts", "backend-worker.js");
 const module_ = await bundle("../dist/index.mjs", "marmot.mjs");
 
 // oxlint-disable-next-line no-console
 console.log(`harness: ${harness}`);
 // oxlint-disable-next-line no-console
 console.log(`client harness: ${clientHarness}`);
+// oxlint-disable-next-line no-console
+console.log(`media harness: ${mediaHarness}`);
+// oxlint-disable-next-line no-console
+console.log(`backend worker: ${backendWorker}`);
 // oxlint-disable-next-line no-console
 console.log(`loader: ${module_}`);

@@ -177,11 +177,11 @@ impl BridgeMember {
             "now": protocol::Time::from(self.clock.now()),
             "request": serde_json::to_value(request).expect("request encodes"),
         });
-        decode_response(
-            &self
-                .bridge
-                .call(&serde_json::to_vec(&envelope).expect("envelope encodes")),
-        )
+        let reply = self.bridge.call(
+            &serde_json::to_vec(&envelope).expect("envelope encodes"),
+            Vec::new(),
+        );
+        decode_response(&reply.response)
     }
 
     /// `call` plus `signer_reply` retries until the op resolves.

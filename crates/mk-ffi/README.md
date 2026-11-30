@@ -18,6 +18,13 @@ It is the only crate in the workspace allowed `unsafe`, and only inside
 its `abi` module — every `unsafe` block carries a `// SAFETY:` comment
 stating the contract it relies on.
 
+`mk_bridge_call` carries binary payloads: the caller passes the request's
+payloads as a `MkSlice` array (null only when the count is 0) and reads
+the reply from a `MkReply` out-param — the response envelope plus up to
+`MK_MAX_PAYLOADS` payloads, each released with `mk_bytes_free`. Bounds
+(`MK_MAX_PAYLOADS`, 64 MiB total) are enforced on the slice lengths
+before anything is copied, so an oversized call never reads its buffers.
+
 ## Threading model
 
 One `mk_bridge_new` spawns one dedicated engine thread (named

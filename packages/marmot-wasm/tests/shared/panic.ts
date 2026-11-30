@@ -32,7 +32,7 @@ const host: BridgeHost = {
 };
 
 function poisonedKind(bytes: Uint8Array): string {
-  const response = decodeResponse(bytes);
+  const response = decodeResponse({ response: bytes, payloads: [] });
   return response.type === "error" ? response.error.kind : "other";
 }
 
@@ -60,9 +60,11 @@ export function panicFlow(thrown: (body: () => void) => void): {
       if (first === undefined || second === undefined) {
         throw new Error("handles were not created");
       }
+      const firstReply = await first.call(new Uint8Array([1]), []);
+      const secondReply = await second.call(new Uint8Array([2]), []);
       const outcomes = [
-        poisonedKind(await first.call(new Uint8Array([1]))),
-        poisonedKind(await second.call(new Uint8Array([2]))),
+        poisonedKind(firstReply.response),
+        poisonedKind(secondReply.response),
         poisonedKind(await first.drain()),
       ];
       for (const kind of outcomes) {
@@ -81,8 +83,8 @@ export function panicFlow(thrown: (body: () => void) => void): {
         throw new Error("glue was not loaded");
       }
       const raw = new glue.MarmotBridge(host.load, host.commit);
-      const bytes = raw.call(new Uint8Array([3]));
-      const text = utf8Decode(bytes);
+      const out = raw.call(new Uint8Array([3]), []);
+      const text = utf8Decode(out[0] ?? new Uint8Array());
       if (!text.includes('"poisoned"')) {
         throw new Error(`raw call did not answer poisoned: ${text}`);
       }

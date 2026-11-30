@@ -17,11 +17,17 @@ const CLIENT_PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>marmot client e2e</title></head>
 <body><script type="module" src="/client-harness.js"></script></body></html>`;
 
+const MEDIA_PAGE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>marmot media bench</title></head>
+<body><script type="module" src="/media-harness.js"></script></body></html>`;
+
 const paths: Record<string, { file: string; type: string }> = {
   "/harness.js": { file: `${root}dist/harness.js`, type: "text/javascript" },
   "/client-harness.js": { file: `${root}dist/client-harness.js`, type: "text/javascript" },
   "/client-harness.js.map": { file: `${root}dist/client-harness.js.map`, type: "application/json" },
   "/harness.js.map": { file: `${root}dist/harness.js.map`, type: "application/json" },
+  "/media-harness.js": { file: `${root}dist/media-harness.js`, type: "text/javascript" },
+  "/backend-worker.js": { file: `${root}dist/backend-worker.js`, type: "text/javascript" },
   "/marmot.mjs": { file: `${root}dist/marmot.mjs`, type: "text/javascript" },
   "/marmot_wasm_bg.wasm": {
     file: `${root}../dist/marmot_wasm_bg.wasm`,
@@ -40,6 +46,11 @@ Bun.serve({
     }
     if (url.pathname === "/client") {
       return new Response(CLIENT_PAGE, {
+        headers: { "content-type": "text/html", ...ISOLATION },
+      });
+    }
+    if (url.pathname === "/media") {
+      return new Response(MEDIA_PAGE, {
         headers: { "content-type": "text/html", ...ISOLATION },
       });
     }

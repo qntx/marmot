@@ -53,7 +53,7 @@
     "check:generated": "bun ../../scripts/check-generated.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.src.json",
     "check:pkg": "vp pack && publint && attw --pack . --profile esm-only",
-    "test:browser": "bun e2e/build.ts && playwright test flow.spec.ts locks.spec.ts kill.spec.ts perf.spec.ts client.spec.ts",
+    "test:browser": "bun e2e/build.ts && playwright test flow.spec.ts locks.spec.ts kill.spec.ts perf.spec.ts client.spec.ts media.spec.ts",
     "test:browser:memory": "bun e2e/build.ts && playwright test memory.spec.ts",
     "test:interop": "bun interop/wn.ts"
   },
