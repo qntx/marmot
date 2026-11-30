@@ -11,39 +11,67 @@ npm trusted publishing (OIDC).
 
 ## [Unreleased]
 
-### Added
-
-- Bridge payload limits: one call carries at most `MAX_PAYLOADS` (8)
-  binary payloads whose request-side bytes sum to at most
-  `MAX_PAYLOAD_BYTES` (64 MiB); oversized calls reject before any byte is
-  copied, and `seal_attachment` refuses a plaintext whose ciphertext
-  would exceed a peer's open budget.
-- `bridge_payloads` fuzz target covering payload index, count and size
-  shapes against seal/open attachment requests.
+## [0.5.0] - 2026-11-30
 
 ### Changed (BREAKING)
 
-- Bridge protocol 11: attachment plaintext/ciphertext (seal input,
-  open request, sealed result, opened plaintext) cross the bridge as
-  binary payloads beside the JSON envelope — referenced by index, never
-  hex-encoded. Every request payload must be referenced exactly once; an
-  out-of-range, duplicate or unreferenced payload, or any payload on a
-  payload-less request, is `invalid_request`/`payload` with the session
-  state untouched.
-- `BridgeHandle.call` (the `@qntx/marmot` backend port) now takes the
-  call's payloads and resolves a `BridgeReply` of response bytes plus
-  reply payloads. Request payloads are handed over — a backend may
-  transfer them to another realm, detaching the caller's buffers, so
-  callers must not reuse them. `Engine.sealAttachment`,
-  `Engine.openAttachment` and `MarmotClient.sendMedia`/`openAttachment`
-  document the same hand-over.
-- `@qntx/marmot-wasm`: `MarmotBridge.call` returns `[response,
-  ...payloads]` as `Uint8Array[]` and takes the call's payloads.
-- mk-ffi: `mk_bridge_call` takes the call's payloads as `MkSlice`s and
-  answers an `MkReply` of response plus reply payloads (still exactly
-  seven exported `mk_*` symbols).
-- `@qntx/marmot-native`: the Nitro `MarmotBridge.call` spec takes
-  payload `ArrayBuffer`s and answers a `CallReply`.
+- Bridge protocol 11 (was 10): attachment bytes cross the bridge as
+  binary payloads beside the JSON envelope, referenced by index and never
+  hex-encoded — the four payload fields are the `seal_attachment`
+  plaintext, the `open_attachment` ciphertext, the `sealed_attachment`
+  ciphertext and the opened `attachment` plaintext. A host built for
+  protocol 10 is refused at open with a protocol-version mismatch (#68).
+- Every backend surface takes the call's payloads and answers the reply's
+  payloads (#68):
+  - `@qntx/marmot`: `BridgeHandle.call(request, payloads)` resolves a
+    `BridgeReply` of response bytes plus reply payloads.
+  - `@qntx/marmot-wasm`: `MarmotBridge.call(request, payloads)` returns
+    `[response, ...payloads]` as `Uint8Array[]`.
+  - `@qntx/marmot-native`: the Nitro `MarmotBridge.call(request,
+    payloads)` takes payload `ArrayBuffer`s and answers a `CallReply`.
+  - mk-ffi: `mk_bridge_call` takes the call's payloads as an `MkSlice`
+    array and answers an `MkReply` of response plus reply payloads (still
+    exactly seven exported `mk_*` symbols).
+  - mk-bridge: `Bridge::call(request, payloads)` answers a `Reply`.
+- Payload ownership: request payloads are handed over — a backend may
+  transfer them to another realm (a Worker), detaching the caller's
+  buffers, so callers must not read or reuse them after the call.
+  `Engine.sealAttachment`, `Engine.openAttachment` and
+  `MarmotClient.sendMedia`/`openAttachment` hand over their bytes the same
+  way. Reply payloads belong to the caller. Across the C ABI the request
+  `MkSlice`s stay caller-owned and are only read during the call; each
+  reply payload is released with `mk_bytes_free`.
+- Payload limits: a call carries at most `MAX_PAYLOADS` (8) payloads whose
+  request-side bytes sum to at most `MAX_PAYLOAD_BYTES` (64 MiB). An
+  oversized call is rejected from the lengths alone (`too_large`), before
+  any byte is copied; more than eight payloads, or an out-of-range,
+  duplicate or unreferenced payload, or any payload on a request without
+  payload fields, is `invalid_request`/`payload` with the session state
+  untouched. `seal_attachment` refuses a plaintext whose ciphertext would
+  exceed `MAX_PAYLOAD_BYTES`, so every sealed attachment fits a peer's
+  `open_attachment`.
+
+### Added
+
+- `bridge_payloads` fuzz target covering payload index, count and size
+  shapes against seal/open attachment requests (#68).
+
+### Dependencies
+
+- Upstream MDK engine and the White Noise interop pin moved to `v0.19.0`
+  (`3fce954`); interop runs against White Noise 0.19.0 and the MDK
+  conformance vectors are refreshed. MDK 0.19.0 retires its agent text
+  stream; mk-core keeps its own receive surface unchanged (#61).
+- The advisory MDK-master interop repin takes nostr's git source from
+  MDK's lockfile (#60).
+- zeroize 1.9.2 (#65, #66).
+
+### Security
+
+- RUSTSEC-2026-0620 (curve25519-dalek 5.0.0) does not affect this
+  release: the affected AVX-512 backend is not compiled in any build.
+  curve25519-dalek 5.1.0 is adopted once its seven-day cool-down ends on
+  2026-12-06.
 
 ## [0.4.0] - 2026-11-27
 
