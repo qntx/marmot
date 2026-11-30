@@ -27,7 +27,7 @@ const paths: Record<string, { file: string; type: string }> = {
   "/client-harness.js.map": { file: `${root}dist/client-harness.js.map`, type: "application/json" },
   "/harness.js.map": { file: `${root}dist/harness.js.map`, type: "application/json" },
   "/media-harness.js": { file: `${root}dist/media-harness.js`, type: "text/javascript" },
-  "/backend-worker.js": { file: `${root}dist/backend-worker.js`, type: "text/javascript" },
+  "/marmot-worker.js": { file: `${root}dist/marmot-worker.js`, type: "text/javascript" },
   "/marmot.mjs": { file: `${root}dist/marmot.mjs`, type: "text/javascript" },
   "/marmot_wasm_bg.wasm": {
     file: `${root}../dist/marmot_wasm_bg.wasm`,

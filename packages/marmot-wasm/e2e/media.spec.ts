@@ -7,9 +7,7 @@ import type { MediaBenchSample } from "./types.ts";
 
 /**
  * Attachment seal/open on the main thread: 4 MiB and 20 MiB, with the bridge in the page realm
- * (`inline`) and in a dedicated Worker (`worker`). `MEDIA_BENCH_LEGACY=1` drives the bytes-only 0.4
- * port for the before/after comparison (no assertions then). Results land in
- * `target/media-bench-<label>.json`.
+ * (`inline`) and in a dedicated Worker (`worker`). Results land in `target/media-bench.json`.
  */
 
 const MIB = 1024 * 1024;
@@ -18,9 +16,6 @@ const BACKENDS = ["inline", "worker"] as const;
 const REPS = 3;
 /** The main-thread budget for anything the caller's realm does around the backend call. */
 const BUDGET_MS = 50;
-
-const legacy = process.env["MEDIA_BENCH_LEGACY"] === "1";
-const label = process.env["MEDIA_BENCH_LABEL"] ?? (legacy ? "before" : "after");
 
 type Row = {
   backend: (typeof BACKENDS)[number];
@@ -46,7 +41,7 @@ test("chromium media: main-thread cost of attachment seal/open", async ({ page }
       // oxlint-disable-next-line no-await-in-loop
       const samples = await page.evaluate(
         async (options) => globalThis.__marmotMedia.run(options),
-        { size, backend, legacy, reps: REPS },
+        { size, backend, reps: REPS },
       );
       rows.push({ backend, size, samples });
     }
@@ -54,12 +49,9 @@ test("chromium media: main-thread cost of attachment seal/open", async ({ page }
   const dir = fileURLToPath(new URL("../target/", import.meta.url));
   mkdirSync(dir, { recursive: true });
   writeFileSync(
-    `${dir}media-bench-${label}.json`,
-    `${JSON.stringify({ label, legacy, userAgent: await page.evaluate(() => navigator.userAgent), rows }, undefined, 2)}\n`,
+    `${dir}media-bench.json`,
+    `${JSON.stringify({ userAgent: await page.evaluate(() => navigator.userAgent), rows }, undefined, 2)}\n`,
   );
-  if (legacy) {
-    return;
-  }
   for (const { backend, size, samples } of rows) {
     for (const sample of samples) {
       const where = `${backend} ${size / MIB} MiB`;

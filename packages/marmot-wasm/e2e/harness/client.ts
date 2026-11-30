@@ -15,11 +15,11 @@ import { indexedDbCursorStore, indexedDbKv, webLocks } from "@qntx/marmot/storag
 import type { Cipher, IdbFactoryLike, LockManagerLike } from "@qntx/marmot/storage";
 import { Pool } from "@qntx/nostr";
 
-import type { load } from "../../src/index.ts";
+import type { load, workerBackend } from "../../src/index.ts";
 import { testSigner } from "../../tests/signer.ts";
 import type { ClientHarness } from "../types.ts";
 
-type MarmotWasmModule = { load: typeof load };
+type MarmotWasmModule = { load: typeof load; workerBackend: typeof workerBackend };
 
 let loader: Promise<MarmotWasmModule> | undefined;
 async function wasmModule(): Promise<MarmotWasmModule> {
@@ -164,13 +164,23 @@ function snapshotShape(snapshot: GroupSnapshot): unknown {
 
 const api: ClientHarness = {
   /** Fetch + instantiate the wasm; installs the injected AES key and account secret. */
-  async init(keyBase64: string, secretBase64: string): Promise<void> {
+  async init(
+    keyBase64: string,
+    secretBase64: string,
+    backendKind: "inline" | "worker" = "inline",
+  ): Promise<void> {
     aesKey = b64decode(keyBase64);
     pageSigner = testSigner(b64decode(secretBase64));
     const response = await fetch("/marmot_wasm_bg.wasm");
     const bytes = new Uint8Array(await response.arrayBuffer());
     const module_ = await wasmModule();
-    backend = await module_.load(bytes);
+    backend =
+      backendKind === "worker"
+        ? await module_.workerBackend(
+            // oxlint-disable-next-line no-unsafe-type-assertion -- the DOM Worker satisfies the structural port
+            new Worker(new URL("marmot-worker.js", location.href), { type: "module" }) as never,
+          )
+        : await module_.load(bytes);
   },
 
   /** Open the client: pool + nostrRelayPort + indexedDbKv + indexedDbCursorStore. */

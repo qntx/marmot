@@ -28,7 +28,8 @@
   ],
   "type": "module",
   "sideEffects": [
-    "**/*.wasm"
+    "**/*.wasm",
+    "./dist/worker.mjs"
   ],
   "types": "./dist/index.d.mts",
   "exports": {
@@ -36,6 +37,11 @@
       "types": "./dist/index.d.mts",
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.mts",
+      "import": "./dist/worker.mjs",
+      "default": "./dist/worker.mjs"
     },
     "./package.json": "./package.json"
   },
