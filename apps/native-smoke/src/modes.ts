@@ -7,7 +7,7 @@ import { Engine } from "@qntx/marmot/backend";
 import type { KvDriver } from "@qntx/marmot/storage";
 import { localLocks, sqliteKv } from "@qntx/marmot/storage";
 import { fakeRelay, manualClock, runFlow } from "@qntx/marmot/testing";
-import type { FakeRelay } from "@qntx/marmot/testing";
+import type { FakeRelayNetwork } from "@qntx/marmot/testing";
 import { load } from "@qntx/marmot-native";
 
 import { checkingBackend } from "./backend-check.ts";
@@ -25,10 +25,11 @@ const RELAY = "wss://relay.example";
 /** Publish everything the engine has gated, journaling each publish before the relay sees it. */
 async function publishAll(
   engine: Engine,
-  relay: FakeRelay,
+  network: FakeRelayNetwork,
   run: string,
   acked?: () => bigint,
 ): Promise<void> {
+  const port = network.port("kill");
   for (let round = 0; round < 64; round += 1) {
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await engine.whenDurable();
@@ -45,7 +46,10 @@ async function publishAll(
         eventId: item.event.id,
         watermark: (acked?.() ?? 0n).toString(),
       });
-      const results = relay.publish(item);
+      // oxlint-disable-next-line no-await-in-loop -- outbound obligations stay serialized
+      const results = await Promise.all(
+        item.relays.map(async (relay) => ({ relay, status: await port.publish(relay, item.event) })),
+      );
       // oxlint-disable-next-line no-await-in-loop -- sequential by design
       await engine.reportPublish(item.id, results);
     }
@@ -108,7 +112,7 @@ export async function runKillMode(params: RunParams): Promise<never> {
     await sqliteKv(openDb(params.db), { name: params.db, lock: localLocks(), cipher }),
     params.run,
   );
-  const relay = fakeRelay();
+  const network = fakeRelay();
   const clock = manualClock();
   const check = checked(params.run);
   const engine = await Engine.open({
@@ -124,13 +128,13 @@ export async function runKillMode(params: RunParams): Promise<never> {
     relays: [RELAY],
     invitees: [],
   });
-  await publishAll(engine, relay, params.run, acked);
+  await publishAll(engine, network, params.run, acked);
   for (let i = 0; ; i += 1) {
     clock.advance(1);
     // oxlint-disable-next-line no-await-in-loop -- the kill loop is sequential forever
     await engine.sendMessage(group.id, { kind: 9, tags: [], content: `k${i}` });
     // oxlint-disable-next-line no-await-in-loop -- the kill loop is sequential forever
-    await publishAll(engine, relay, params.run, acked);
+    await publishAll(engine, network, params.run, acked);
   }
 }
 
