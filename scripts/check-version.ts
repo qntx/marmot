@@ -175,8 +175,15 @@ export function checkVersion(
   }
 
   if (typeof cargoVersion === "string") {
+    // Lines pinning a git dependency (`git =`) are excluded: their `=<v>` constraint is the
+    // upstream crate's version, which can coincide with the lockstep version (openmls is
+    // `=0.6.0` upstream) without being a stale reference the bump should have rewritten.
+    const countable = cargoText
+      .split("\n")
+      .filter((line) => !line.includes("git = "))
+      .join("\n");
     const occurrences =
-      cargoText.match(new RegExp(`\\b${escapeRegExp(cargoVersion)}\\b`, "g"))?.length ?? 0;
+      countable.match(new RegExp(`\\b${escapeRegExp(cargoVersion)}\\b`, "g"))?.length ?? 0;
     const expected = 1 + internalDeps;
     if (occurrences !== expected) {
       errors.push(
