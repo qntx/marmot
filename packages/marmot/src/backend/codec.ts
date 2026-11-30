@@ -51,6 +51,7 @@ import type {
   RejoinOffer,
   RelayResult,
   RelayStatus,
+  ReportCategory,
   Semantics,
   SendOutcome,
   SentEvent,
@@ -705,7 +706,46 @@ export function encodeSentEvent(event: SentEvent): Json {
   };
 }
 
-const SEMANTICS_KEYS = ["type", "reply_to", "target", "emoji", "content", "targets", "reactions"];
+const SEMANTICS_KEYS = [
+  "type",
+  "reply_to",
+  "target",
+  "emoji",
+  "content",
+  "targets",
+  "reactions",
+  "author",
+  "category",
+  "reason",
+  "reports",
+];
+
+function isReportCategory(value: string): value is ReportCategory {
+  switch (value) {
+    case "nudity":
+    case "malware":
+    case "profanity":
+    case "illegal":
+    case "spam":
+    case "impersonation":
+    case "other":
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function decodeReportCategory(value: unknown, path = "category"): ReportCategory {
+  const text = str(value, path);
+  if (isReportCategory(text)) {
+    return text;
+  }
+  return fail(path, "value");
+}
+
+export function encodeReportCategory(category: ReportCategory): Json {
+  return category;
+}
 
 export function decodeSemantics(value: unknown, path = "semantics"): Semantics {
   const o = rec(value, path, SEMANTICS_KEYS);
@@ -721,6 +761,22 @@ export function decodeSemantics(value: unknown, path = "semantics"): Semantics {
       };
     case "removal":
       return { type, target: hex32(field(o, "target", path), `${path}.target`) };
+    case "report": {
+      const category = field(o, "category", path);
+      return {
+        type,
+        target: hex32(field(o, "target", path), `${path}.target`),
+        author: hex32(field(o, "author", path), `${path}.author`),
+        category:
+          category === null ? "unmapped" : decodeReportCategory(category, `${path}.category`),
+        reason: optStr(o["reason"], `${path}.reason`),
+      };
+    }
+    case "report_dismissed":
+      return {
+        type,
+        reports: arr(field(o, "reports", path), `${path}.reports`, hex32),
+      };
     case "edit":
       return {
         type,
@@ -754,6 +810,14 @@ export function encodeSemantics(semantics: Semantics): Json {
       emoji: semantics.emoji,
     }),
     removal: (semantics) => ({ type: "removal", target: semantics.target }),
+    report: (semantics) => ({
+      type: "report",
+      target: semantics.target,
+      author: semantics.author,
+      category: semantics.category === "unmapped" ? null : semantics.category,
+      reason: semantics.reason ?? null,
+    }),
+    report_dismissed: (semantics) => ({ type: "report_dismissed", reports: semantics.reports }),
     edit: (semantics) => ({
       type: "edit",
       target: semantics.target,
@@ -1654,6 +1718,10 @@ export function decodeRequest(value: unknown, path: string, reader: PayloadReade
     "members",
     "updates",
     "message",
+    "target",
+    "category",
+    "reason",
+    "reports",
     "attachment",
     "caption",
     "attachments",
@@ -1776,6 +1844,21 @@ export function decodeRequest(value: unknown, path: string, reader: PayloadReade
         type,
         group: group(path),
         intent: decodeMessageIntent(field(o, "intent", path), `${path}.intent`),
+      };
+    case "report":
+      return {
+        type,
+        group: group(path),
+        target: hex32(field(o, "target", path), `${path}.target`),
+        category: decodeReportCategory(field(o, "category", path), `${path}.category`),
+        reason: optStr(o["reason"], `${path}.reason`),
+      };
+    case "dismiss_reports":
+      return {
+        type,
+        group: group(path),
+        reports: arr(field(o, "reports", path), `${path}.reports`, hex32),
+        reason: optStr(o["reason"], `${path}.reason`),
       };
     case "set_admin":
       return {
@@ -1939,6 +2022,19 @@ export function encodeRequest(request: BridgeRequest, writer: PayloadWriter): Js
       type: "send_intent",
       group: request.group,
       intent: encodeMessageIntent(request.intent),
+    }),
+    report: (request) => ({
+      type: "report",
+      group: request.group,
+      target: request.target,
+      category: request.category,
+      reason: request.reason ?? null,
+    }),
+    dismiss_reports: (request) => ({
+      type: "dismiss_reports",
+      group: request.group,
+      reports: request.reports,
+      reason: request.reason ?? null,
     }),
     set_admin: (request) => ({
       type: "set_admin",

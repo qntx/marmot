@@ -37,6 +37,7 @@ import type {
   ReaddOutcome,
   RejoinOffer,
   RelayResult,
+  ReportCategory,
   SealedAttachmentResult,
   SendOutcome,
   SentMessage,
@@ -570,6 +571,25 @@ export class Engine {
   /** Send a typed application message (`MessageIntent`). */
   async sendIntent(group: string, intent: MessageIntent): Promise<SentMessage> {
     return this.op({ type: "send_intent", group, intent }, (r) =>
+      r.type === "message_sent" ? { outcome: r.outcome, message: r.message } : MISS,
+    );
+  }
+
+  /** Report an application event inside this group. */
+  async report(
+    group: string,
+    target: string,
+    category: ReportCategory,
+    reason?: string,
+  ): Promise<SentMessage> {
+    return this.op({ type: "report", group, target, category, reason }, (r) =>
+      r.type === "message_sent" ? { outcome: r.outcome, message: r.message } : MISS,
+    );
+  }
+
+  /** Dismiss report events inside this group. */
+  async dismissReports(group: string, reports: string[], reason?: string): Promise<SentMessage> {
+    return this.op({ type: "dismiss_reports", group, reports, reason }, (r) =>
       r.type === "message_sent" ? { outcome: r.outcome, message: r.message } : MISS,
     );
   }

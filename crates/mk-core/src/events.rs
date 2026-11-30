@@ -536,6 +536,10 @@ pub enum GroupChange {
 /// Exhaustively maps [`GroupEvent`]; variants belonging to features this
 /// crate does not implement yet are matched explicitly and documented,
 /// never silently dropped by a wildcard arm.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one host event enum; the large message record is the common payload, not a hot-path size optimization target"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SessionEvent {
@@ -750,8 +754,8 @@ pub(crate) struct MappedEvent {
     /// the drain's storage unit (the event dropped unverified, malformed,
     /// unauthorized, or expired — never a media secret written).
     pub drop_pending: Option<MessageId>,
-    /// The kind 1009/5 modifier this `MessageReceived` carries, for the
-    /// session to resolve against the delivered index. The mapped
+    /// The kind 1009/5/1984/1985 modifier this `MessageReceived` carries,
+    /// for the session to resolve against the delivered index. The mapped
     /// semantics is a placeholder; resolution delivers the authorized
     /// `Semantics` or drops the pending row.
     pub modifier: Option<Modifier>,

@@ -495,6 +495,22 @@ pub enum FuzzModifier {
         /// The deduplicated target ids, in tag order.
         targets: Vec<[u8; 32]>,
     },
+    /// Kind 1984: report `target`.
+    Report {
+        /// The reported target id.
+        target: [u8; 32],
+        /// The reported author's account key.
+        author: [u8; 32],
+        /// The recognized category, or `None` for unmapped.
+        category: Option<semantics::ReportCategory>,
+        /// Optional explanatory content.
+        reason: Option<String>,
+    },
+    /// Kind 1985: dismiss `reports`.
+    Dismissal {
+        /// The deduplicated report ids, in tag order.
+        reports: Vec<[u8; 32]>,
+    },
 }
 
 impl crate::Session {
@@ -576,6 +592,22 @@ pub fn classify(
                 targets: targets.iter().map(|target| target.0).collect(),
             })
         }
+        Classified::Modifier(Modifier::Report {
+            target,
+            author,
+            category,
+            reason,
+        }) => FuzzClassified::Modifier(FuzzModifier::Report {
+            target: target.0,
+            author: author.0,
+            category,
+            reason,
+        }),
+        Classified::Modifier(Modifier::Dismissal { reports }) => {
+            FuzzClassified::Modifier(FuzzModifier::Dismissal {
+                reports: reports.iter().map(|report| report.0).collect(),
+            })
+        }
     }
 }
 
@@ -606,6 +638,20 @@ pub fn resolve_modifier<S: std::hash::BuildHasher>(
         },
         FuzzModifier::Delete { targets } => Modifier::Delete {
             targets: targets.iter().map(|target| EventId(*target)).collect(),
+        },
+        FuzzModifier::Report {
+            target,
+            author,
+            category,
+            reason,
+        } => Modifier::Report {
+            target: EventId(*target),
+            author: AccountId(*author),
+            category: *category,
+            reason: reason.clone(),
+        },
+        FuzzModifier::Dismissal { reports } => Modifier::Dismissal {
+            reports: reports.iter().map(|report| EventId(*report)).collect(),
         },
     };
     let outcome = semantics::resolve(

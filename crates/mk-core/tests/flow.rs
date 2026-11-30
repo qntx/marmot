@@ -52,8 +52,8 @@ mod flow_tests {
 
     use mk_core::{
         AccountSigner, Availability, Clock, CreateGroup, GroupAccess, GroupId, InputCategory,
-        InputOutcome, Invitee, Outbound, PublishResolution, RelayResult, RelayStatus, SendOutcome,
-        SessionError, SessionEvent, UnsignedEvent,
+        InputOutcome, Invitee, MessageIntent, Outbound, PublishResolution, RelayResult,
+        RelayStatus, ReportCategory, SendOutcome, SessionError, SessionEvent, UnsignedEvent,
     };
 
     const RELAY: &str = "ws://127.0.0.1:7777";
@@ -524,6 +524,532 @@ mod flow_tests {
             snapshot(&y, &gid3).epoch,
             snapshot(&x, &gid3).epoch,
             "peer epoch advances too"
+        );
+    }
+
+    /// Typed group moderation: reports and dismissals are group-internal
+    /// application events, validated against the same-group delivered
+    /// index, and unauthorized dismissals never surface.
+    #[tokio::test(flavor = "current_thread")]
+    async fn typed_reports_and_dismissals() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        let mut c = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        publish_identity(&mut c, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, &[&b, &c], "moderation").await;
+        join_via_welcome(&mut b, &relay).await;
+        join_via_welcome(&mut c, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+
+        // B's chat is the reported target; every member indexes it in this
+        // group before the typed report API will accept it.
+        b.clock.advance(1_000);
+        let chat = b
+            .session
+            .send_intent(
+                &gid,
+                MessageIntent::Chat {
+                    content: "report me".to_owned(),
+                    reply_to: None,
+                },
+            )
+            .await
+            .expect("chat");
+        flush(&mut b, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+        let target = chat.message.id();
+
+        // A report is kind 1984 with the target id/category in `e` and the
+        // indexed target author in `p`; it is not a public relay event.
+        c.clock.advance(1_000);
+        let report = c
+            .session
+            .report(
+                &gid,
+                &target,
+                ReportCategory::Spam,
+                Some("unwanted offer".to_owned()),
+            )
+            .await
+            .expect("report");
+        assert_eq!(report.message.kind, 1984);
+        assert_eq!(
+            report.message.tags,
+            vec![
+                vec!["e".to_owned(), target.to_hex(), "spam".to_owned()],
+                vec!["p".to_owned(), b.account_hex()],
+            ]
+        );
+        let report_id = report.message.id();
+        flush(&mut c, &relay).await;
+        let a_events = sync_member(&mut a, &relay, RELAY, &gid).await;
+        let received_report = a_events.iter().find_map(|event| match event {
+            SessionEvent::MessageReceived { message, .. } if message.id == report_id.to_hex() => {
+                Some(message.semantics.clone())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            received_report,
+            Some(mk_core::Semantics::Report {
+                target,
+                author: b.signer.account(),
+                category: Some(ReportCategory::Spam),
+                reason: Some("unwanted offer".to_owned()),
+            })
+        );
+
+        // A non-admin cannot use the typed dismissal API even locally.
+        assert!(matches!(
+            b.session.dismiss_reports(&gid, &[report_id], None).await,
+            Err(SessionError::NotGroupAdmin)
+        ));
+
+        // The admin dismissal carries the exact NIP-32 label shape and
+        // arrives typed at another member.
+        a.clock.advance(1_000);
+        let dismissal = a
+            .session
+            .dismiss_reports(&gid, &[report_id], Some("not a violation".to_owned()))
+            .await
+            .expect("dismissal");
+        assert_eq!(dismissal.message.kind, 1985);
+        assert!(
+            dismissal.message.tags.iter().any(|tag| {
+                tag.as_slice() == ["L".to_owned(), "marmot.report-review.v1".to_owned()].as_slice()
+            }),
+            "namespace tag: {:?}",
+            dismissal.message.tags
+        );
+        flush(&mut a, &relay).await;
+        let c_events = sync_member(&mut c, &relay, RELAY, &gid).await;
+        let received_dismissal = c_events.iter().find_map(|event| match event {
+            SessionEvent::MessageReceived { message, .. }
+                if message.id == dismissal.message.id().to_hex() =>
+            {
+                Some(message.semantics.clone())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            received_dismissal,
+            Some(mk_core::Semantics::ReportDismissed {
+                reports: vec![report_id],
+            })
+        );
+
+        // An unknown category is accepted but explicitly unmapped.
+        c.clock.advance(1_000);
+        c.session
+            .send_raw_app_event(
+                &gid,
+                1984,
+                vec![
+                    vec!["e".to_owned(), target.to_hex(), "future-kind".to_owned()],
+                    vec!["p".to_owned(), b.account_hex()],
+                ],
+                String::new(),
+            )
+            .await
+            .expect("raw unknown-category report");
+        flush(&mut c, &relay).await;
+        let unknown = sync_member(&mut a, &relay, RELAY, &gid).await;
+        assert!(
+            unknown.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { message, .. }
+                    if matches!(
+                        &message.semantics,
+                        mk_core::Semantics::Report {
+                            category: None,
+                            target: event_target,
+                            ..
+                        } if *event_target == target
+                    )
+            )),
+            "unknown category arrives unmapped: {unknown:?}"
+        );
+
+        // Deleting the original target does not delete its index row, so a
+        // report of the since-deleted message remains sendable.
+        b.clock.advance(1_000);
+        b.session
+            .send_intent(&gid, MessageIntent::Delete { target })
+            .await
+            .expect("delete target");
+        flush(&mut b, &relay).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+        c.clock.advance(1_000);
+        c.session
+            .report(&gid, &target, ReportCategory::Other, None)
+            .await
+            .expect("report since-deleted target");
+    }
+
+    /// A dismissal can depend on a held report that itself depends on a
+    /// held target: the release loop runs to a fixpoint, so one target
+    /// arrival surfaces chat, report and dismissal in dependency order.
+    #[tokio::test(flavor = "current_thread")]
+    async fn held_moderation_releases_in_dependency_order() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        let mut c = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        publish_identity(&mut c, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, &[&b, &c], "moderation-chain").await;
+        join_via_welcome(&mut b, &relay).await;
+        join_via_welcome(&mut c, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+
+        // A's chat is the target; B reports it; A dismisses that report.
+        a.clock.advance(1_000);
+        let chat = a
+            .session
+            .send_intent(
+                &gid,
+                MessageIntent::Chat {
+                    content: "chain moderation target".to_owned(),
+                    reply_to: None,
+                },
+            )
+            .await
+            .expect("chat");
+        flush(&mut a, &relay).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        b.clock.advance(1_000);
+        let report = b
+            .session
+            .report(
+                &gid,
+                &chat.message.id(),
+                ReportCategory::Spam,
+                Some("chain report".to_owned()),
+            )
+            .await
+            .expect("report");
+        flush(&mut b, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        a.clock.advance(1_000);
+        let dismissal = a
+            .session
+            .dismiss_reports(&gid, &[report.message.id()], None)
+            .await
+            .expect("dismissal");
+        flush(&mut a, &relay).await;
+
+        // C has none of the three app events. Feed them newest-first one
+        // at a time: the dismissal holds on the report, and the report then
+        // holds on the chat rather than either one resolving early.
+        let route_c = c.route_hex(&gid);
+        let backlog = group_events(&relay, RELAY, &route_c);
+        let event_at = |created_at: u64| {
+            backlog
+                .iter()
+                .find(|event| event.created_at == created_at)
+                .cloned()
+                .expect("event with that created_at")
+        };
+        let chat_event = event_at(chat.message.created_at);
+        let report_event = event_at(report.message.created_at);
+        let dismissal_event = event_at(dismissal.message.created_at);
+
+        let held_dismissal = ingest_backlog(&mut c, &[dismissal_event]).await;
+        assert!(
+            !held_dismissal.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { .. } | SessionEvent::AppEventDropped { .. }
+            )),
+            "a dismissal with an unknown report holds: {held_dismissal:?}"
+        );
+        let held_report = ingest_backlog(&mut c, &[report_event]).await;
+        assert!(
+            !held_report.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { .. } | SessionEvent::AppEventDropped { .. }
+            )),
+            "a report with an unknown target holds too: {held_report:?}"
+        );
+
+        let released = ingest_backlog(&mut c, &[chat_event]).await;
+        let kinds: Vec<u64> = released
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::MessageReceived { message, .. } => Some(message.kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![9, 1984, 1985],
+            "target, report and dismissal release in dependency order: {released:?}"
+        );
+        assert!(
+            released.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { message, .. }
+                    if matches!(
+                        &message.semantics,
+                        mk_core::Semantics::Report { target, author, category, reason }
+                            if *target == chat.message.id()
+                                && *author == a.signer.account()
+                                && *category == Some(ReportCategory::Spam)
+                                && reason.as_deref() == Some("chain report")
+                    )
+            )),
+            "the released report is typed: {released:?}"
+        );
+        assert!(
+            released.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { message, .. }
+                    if matches!(
+                        &message.semantics,
+                        mk_core::Semantics::ReportDismissed { reports }
+                            if reports == &vec![report.message.id()]
+                    )
+            )),
+            "the released dismissal is typed: {released:?}"
+        );
+    }
+
+    /// Source-epoch moderation authority: a demotion after the dismissal
+    /// does not revoke it, while authority acquired before the dismissal
+    /// is valid even when the report predates the promotion.
+    #[tokio::test(flavor = "current_thread")]
+    async fn dismissal_authority_uses_source_epoch() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        let mut c = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        publish_identity(&mut c, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, &[&b, &c], "moderation-epoch").await;
+        join_via_welcome(&mut b, &relay).await;
+        join_via_welcome(&mut c, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+
+        // B needs admin too so A can later step out of the admin set
+        // without depleting it.
+        a.session
+            .set_admin(&gid, b.signer.account(), true)
+            .await
+            .expect("promote b");
+        flush(&mut a, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+
+        // Target and report.
+        b.clock.advance(1_000);
+        let chat = b
+            .session
+            .send_intent(
+                &gid,
+                MessageIntent::Chat {
+                    content: "authority target".to_owned(),
+                    reply_to: None,
+                },
+            )
+            .await
+            .expect("chat");
+        flush(&mut b, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+        c.clock.advance(1_000);
+        let report = c
+            .session
+            .report(&gid, &chat.message.id(), ReportCategory::Other, None)
+            .await
+            .expect("report");
+        flush(&mut c, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+
+        // A dismisses while still an admin, then loses admin before C
+        // ingests either event. The source-epoch verdict remains valid.
+        a.clock.advance(1_000);
+        let dismissal = a
+            .session
+            .dismiss_reports(&gid, &[report.message.id()], None)
+            .await
+            .expect("dismiss while admin");
+        flush(&mut a, &relay).await;
+        a.session
+            .set_admin(&gid, a.signer.account(), false)
+            .await
+            .expect("demote a after dismissal");
+        flush(&mut a, &relay).await;
+        let events = sync_member(&mut c, &relay, RELAY, &gid).await;
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { message, .. }
+                    if message.id == dismissal.message.id().to_hex()
+                        && matches!(
+                            &message.semantics,
+                            mk_core::Semantics::ReportDismissed { reports }
+                                if reports == &vec![report.message.id()]
+                        )
+            )),
+            "demotion after sending must not revoke the dismissal: {events:?}"
+        );
+
+        // C was not an admin when the report existed, but is an admin in
+        // the dismissal's own source epoch after promotion; that dismissal
+        // is valid too. B first ingests A's demotion so its admin commit
+        // builds on the converged parent rather than racing it.
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        b.clock.advance(1_000);
+        b.session
+            .set_admin(&gid, c.signer.account(), true)
+            .await
+            .expect("promote c");
+        flush(&mut b, &relay).await;
+        sync_member(&mut c, &relay, RELAY, &gid).await;
+        c.clock.advance(1_000);
+        let second = c
+            .session
+            .report(&gid, &chat.message.id(), ReportCategory::Spam, None)
+            .await
+            .expect("second report");
+        flush(&mut c, &relay).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        assert!(
+            admin_accounts(&c, &gid).contains(&c.signer.account()),
+            "c sees its own promotion before dismissing: {:?}",
+            admin_accounts(&c, &gid)
+        );
+        c.clock.advance(1_000);
+        let later = c
+            .session
+            .dismiss_reports(&gid, &[second.message.id()], None)
+            .await
+            .expect("dismiss after becoming admin");
+        flush(&mut c, &relay).await;
+        let b_events = sync_member(&mut b, &relay, RELAY, &gid).await;
+        assert!(
+            b_events.iter().any(|event| matches!(
+                event,
+                SessionEvent::MessageReceived { message, .. }
+                    if message.id == later.message.id().to_hex()
+                        && matches!(&message.semantics, mk_core::Semantics::ReportDismissed { .. })
+            )),
+            "admin in the dismissal source epoch is sufficient: {b_events:?}"
+        );
+    }
+
+    /// Typed moderation input validation is same-group and duplicate-safe.
+    #[tokio::test(flavor = "current_thread")]
+    async fn moderation_input_validation_and_duplicates() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, &[&b], "moderation-input").await;
+        let other = group_with(&mut a, &relay, &[&b], "moderation-other").await;
+        join_via_welcome(&mut b, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut a, &relay, RELAY, &other).await;
+        sync_member(&mut b, &relay, RELAY, &other).await;
+
+        b.clock.advance(1_000);
+        let chat = b
+            .session
+            .send_intent(
+                &gid,
+                MessageIntent::Chat {
+                    content: "target".to_owned(),
+                    reply_to: None,
+                },
+            )
+            .await
+            .expect("chat");
+        flush(&mut b, &relay).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+
+        // The id exists in `gid`, not in `other`: same-group validation
+        // refuses it there and an unknown id is refused everywhere.
+        assert!(matches!(
+            a.session
+                .report(&other, &chat.message.id(), ReportCategory::Spam, None)
+                .await,
+            Err(SessionError::InvalidInput("target"))
+        ));
+        let unknown = mk_core::EventId([0xEE; 32]);
+        assert!(matches!(
+            a.session
+                .report(&gid, &unknown, ReportCategory::Spam, None)
+                .await,
+            Err(SessionError::InvalidInput("target"))
+        ));
+
+        // Duplicate reports of one target are independent events; duplicate
+        // references in one dismissal are deduplicated in input order.
+        a.clock.advance(1_000);
+        let first = a
+            .session
+            .report(&gid, &chat.message.id(), ReportCategory::Spam, None)
+            .await
+            .expect("first report");
+        a.clock.advance(1_000);
+        let second = a
+            .session
+            .report(&gid, &chat.message.id(), ReportCategory::Spam, None)
+            .await
+            .expect("duplicate report");
+        assert_ne!(first.message.id(), second.message.id());
+        let dismissal = a
+            .session
+            .dismiss_reports(
+                &gid,
+                &[first.message.id(), first.message.id(), second.message.id()],
+                None,
+            )
+            .await
+            .expect("deduped dismissal");
+        let refs: Vec<_> = dismissal
+            .message
+            .tags
+            .iter()
+            .filter(|tag| tag.first().map(String::as_str) == Some("e"))
+            .collect();
+        assert_eq!(refs.len(), 2, "duplicate report refs dedupe");
+        assert_eq!(refs[0][1], first.message.id().to_hex());
+        assert_eq!(refs[1][1], second.message.id().to_hex());
+
+        assert!(matches!(
+            a.session.dismiss_reports(&gid, &[], None).await,
+            Err(SessionError::InvalidInput("reports"))
+        ));
+        assert!(
+            matches!(
+                a.session
+                    .dismiss_reports(&gid, &[chat.message.id()], None)
+                    .await,
+                Err(SessionError::InvalidInput("reports"))
+            ),
+            "a non-report target is not a valid dismissal reference"
+        );
+        assert!(
+            matches!(
+                a.session.dismiss_reports(&gid, &[unknown], None).await,
+                Err(SessionError::InvalidInput("reports"))
+            ),
+            "an unknown report reference is refused before send"
         );
     }
 

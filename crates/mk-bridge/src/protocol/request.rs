@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::ser::{hex_bytes, hex_str, hex_str_seq, opt_hex_bytes, u64_str};
 use super::types::{
     AppMessage, AttachmentInput, ComponentUpdate, Event, GroupAvatar, Invitee, MediaAttachmentRef,
-    MediaReference, MessageIntent, RelayResult, SignerReply,
+    MediaReference, MessageIntent, RelayResult, ReportCategory, SignerReply,
 };
 
 /// The empty argument struct every argument-less request wraps.
@@ -296,6 +296,36 @@ pub struct SendIntentRequest {
     pub intent: MessageIntent,
 }
 
+/// Report an application event inside a group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportRequest {
+    /// The group, hex.
+    #[serde(with = "hex_bytes")]
+    pub group: Vec<u8>,
+    /// The reported application event id, hex.
+    #[serde(with = "hex_str")]
+    pub target: [u8; 32],
+    /// The NIP-56 category.
+    pub category: ReportCategory,
+    /// Optional explanatory content.
+    pub reason: Option<String>,
+}
+
+/// Dismiss report events inside a group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DismissReportsRequest {
+    /// The group, hex.
+    #[serde(with = "hex_bytes")]
+    pub group: Vec<u8>,
+    /// The report event ids, hex each.
+    #[serde(with = "hex_str_seq")]
+    pub reports: Vec<[u8; 32]>,
+    /// Optional explanatory content.
+    pub reason: Option<String>,
+}
+
 /// Grant or revoke a member's admin flag.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -491,6 +521,10 @@ pub enum Request {
     SignerReply(SignerReplyRequest),
     /// Send a typed application message.
     SendIntent(SendIntentRequest),
+    /// Report an application event inside the group.
+    Report(ReportRequest),
+    /// Dismiss report events inside the group.
+    DismissReports(DismissReportsRequest),
     /// Grant or revoke a member's admin flag.
     SetAdmin(SetAdminRequest),
     /// Set or clear the group's avatar.

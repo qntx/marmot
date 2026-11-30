@@ -122,6 +122,8 @@ const TABLE: &[(&str, &str, Mapping)] = &[
     ),
     ("Session", "send_message", Request("send_message")),
     ("Session", "send_intent", Request("send_intent")),
+    ("Session", "report", Request("report")),
+    ("Session", "dismiss_reports", Request("dismiss_reports")),
     ("Session", "set_admin", Request("set_admin")),
     ("Session", "set_group_avatar", Request("set_group_avatar")),
     ("Session", "set_retention", Request("set_retention")),

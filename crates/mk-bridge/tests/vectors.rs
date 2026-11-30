@@ -177,6 +177,15 @@ fn semantics_variants() {
 }
 
 #[test]
+fn report_category_variants() {
+    check::<ReportCategory>(
+        "report_category.json",
+        "type",
+        Value::String("\u{0}".to_owned()),
+    );
+}
+
+#[test]
 fn drop_reason_variants() {
     check::<DropReason>(
         "drop_reason.json",

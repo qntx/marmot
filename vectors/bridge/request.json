@@ -111,6 +111,14 @@
   "handle": 1,
   "type": "discard_attachment"
  },
+ "dismiss_reports": {
+  "group": "dead",
+  "reports": [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "reason": "not a violation",
+  "type": "dismiss_reports"
+ },
  "enable_disbanding": {
   "group": "dead",
   "type": "enable_disbanding"
@@ -250,6 +258,13 @@
    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   ],
   "type": "remove_members"
+ },
+ "report": {
+  "group": "dead",
+  "target": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "category": "spam",
+  "reason": "reported content",
+  "type": "report"
  },
  "report_publish": {
   "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

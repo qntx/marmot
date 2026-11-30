@@ -205,6 +205,43 @@ export async function scenarioAppSurface(
     }
   }
 
+  // Moderation: C reports B's removed reply; A and B receive a typed report. A then dismisses
+  // it; B and C receive the typed dismissal (neither author's own send echoes to its listener).
+  const report = await c.client.report(group, r1.message.id, "spam", "reported reply");
+  const reports = await Promise.all(
+    [a, b].map(
+      async (handle) =>
+        [handle, await receivedOne(handle, group, report.message.id, "report")] as const,
+    ),
+  );
+  for (const [handle, message] of reports) {
+    if (
+      message.semantics.type !== "report" ||
+      message.semantics.target !== r1.message.id ||
+      message.semantics.author !== b.signer.pubkey ||
+      message.semantics.category !== "spam" ||
+      message.semantics.reason !== "reported reply"
+    ) {
+      throw new Error(`${handle.name} report semantics: ${JSON.stringify(message.semantics)}`);
+    }
+  }
+  const dismissal = await a.client.dismissReports(group, [report.message.id], "reviewed");
+  const dismissals = await Promise.all(
+    [b, c].map(
+      async (handle) =>
+        [handle, await receivedOne(handle, group, dismissal.message.id, "dismissal")] as const,
+    ),
+  );
+  for (const [handle, message] of dismissals) {
+    if (
+      message.semantics.type !== "report_dismissed" ||
+      message.semantics.reports.length !== 1 ||
+      message.semantics.reports[0] !== report.message.id
+    ) {
+      throw new Error(`${handle.name} dismissal semantics: ${JSON.stringify(message.semantics)}`);
+    }
+  }
+
   // Metadata: rename, avatar, retention; snapshots converge carrying them. The engine refuses a
   // second app-data update while one is pending, so each lands on B before the next stages.
   await a.client.updateGroupProfile(group, { name: "surfaced" });
@@ -289,21 +326,26 @@ export async function scenarioAppSurface(
     throw new Error(`disbanded rowId diverged: ${disbandA.rowId} vs ${disbandB.rowId}`);
   }
 
-  // Cross-member convergence: B and C received the same typed messages; A received every
-  // message it did not author (the sender's own sends do not echo back to its listener).
+  // Cross-member convergence: B and C received their expected typed messages; A received
+  // every message it did not author (the sender's own sends do not echo back to its listener).
   const ids = (handle: ClientHandle): Set<string> =>
     new Set(
       handle.received.filter((entry) => entry.group === group).map((entry) => typed(entry.message)),
     );
-  const expectedB = new Set([
+  const common = [
     typed(m1AtB),
     typed(await receivedOne(b, group, reaction.message.id, "reaction on b")),
     typed(await receivedOne(b, group, removal.message.id, "removal on b")),
     typed(await receivedOne(b, group, expiring.message.id, "expiring on b")),
-  ]);
+  ];
+  const reportAtB = await receivedOne(b, group, report.message.id, "report on b");
+  const dismissalAtB = await receivedOne(b, group, dismissal.message.id, "dismissal on b");
+  const dismissalAtC = await receivedOne(c, group, dismissal.message.id, "dismissal on c");
+  const expectedB = new Set([...common, typed(reportAtB), typed(dismissalAtB)]);
   const expectedC = new Set([
-    ...expectedB,
+    ...common,
     typed(await receivedOne(c, group, r1.message.id, "r1 on c")),
+    typed(dismissalAtC),
   ]);
   for (const [label, set, expected] of [
     ["b", ids(b), expectedB],

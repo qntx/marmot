@@ -35,6 +35,11 @@ const RECORDED: Record<string, RecordedRoot[]> = {
       source: "foundation",
       extension: ".md",
     },
+    {
+      recorded: "vectors/spec/features",
+      source: "features",
+      extension: ".md",
+    },
   ],
   mdk: [
     {

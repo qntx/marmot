@@ -3,8 +3,8 @@
 //! [`DeliveredRow`] is the durable half of the session's per-message fact
 //! table ([`Table::DeliveredMessage`], keyed `group/inner_event_id`): one
 //! row for every delivered or own-sent application message carrying its
-//! author, kind, transport id and retention expiry. Kind 1009/5 modifiers
-//! authorize against it, the lazily-built expiry heap sweeps it, and group
+//! author, kind, transport id and retention expiry. Kind 1009/5/1984/1985
+//! modifiers authorize against it, the lazily-built expiry heap sweeps it, and group
 //! deletion removes every row with the group. [`PacingRow`]
 //! ([`Table::SendPacing`]) holds the last `created_at` second the send
 //! allocator issued.

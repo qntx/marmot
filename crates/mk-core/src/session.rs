@@ -62,7 +62,8 @@ use cgka_traits::app_components::{
 use cgka_traits::app_event::{
     MARMOT_APP_EVENT_KIND_AGENT_STREAM_START, MARMOT_APP_EVENT_KIND_CHAT,
     MARMOT_APP_EVENT_KIND_DELETE, MARMOT_APP_EVENT_KIND_EDIT, MARMOT_APP_EVENT_KIND_GROUP_SYSTEM,
-    MARMOT_APP_EVENT_KIND_REACTION, MARMOT_APP_EVENT_KIND_REMOVE,
+    MARMOT_APP_EVENT_KIND_REACTION, MARMOT_APP_EVENT_KIND_REMOVE, MARMOT_APP_EVENT_KIND_REPORT,
+    MARMOT_APP_EVENT_KIND_REVIEW,
 };
 use cgka_traits::capabilities::{Capability, CapabilityRequirement, Feature, RequirementLevel};
 use cgka_traits::engine::{
@@ -106,7 +107,7 @@ use crate::outbox::{
 };
 use crate::pacing::PacingMap;
 use crate::provider::KvStorageProvider;
-use crate::semantics::{self, MessageIntent};
+use crate::semantics::{self, MessageIntent, ReportCategory};
 use crate::signer::{
     AccountSigner, CheckedSigner, DeferringProofSigner, FixedProofSigner, RefusingProofSigner,
     SignerAdapter, SignerError, SignerLatch, SignerVerdict,
@@ -1081,10 +1082,10 @@ pub struct Session {
     /// armed around each kind-1059 ingest so a refused/failed unwrap can
     /// roll the span back instead of poisoning it as a permanent rejection.
     signer_latch: Arc<SignerLatch>,
-    /// Held kind 1009/5 modifiers per group, arrival order with the
-    /// running byte total. Memory-only: an unacked pending row re-presents
-    /// the modifier after restart, so holds are crash-safe without a
-    /// durable table. Keyed by group bytes.
+    /// Held modifiers per group, arrival order with the running byte
+    /// total. Memory-only: an unacked pending row re-presents the modifier
+    /// after restart, so holds are crash-safe without a durable table.
+    /// Keyed by group bytes.
     pub(crate) held_modifiers: HashMap<Vec<u8>, HeldQueue>,
     /// Events `tick` produced (hold expiries, retention sweeps) for the
     /// next `drain_events`.
@@ -2395,7 +2396,7 @@ impl Session {
     /// Send an application message into a group.
     ///
     /// The typed surface is [`Self::send_intent`]; this raw path refuses
-    /// the event kinds it owns (5, 7, 1009, 1210, 4891) and a kind 9
+    /// the event kinds it owns (5, 7, 1009, 1210, 1984, 1985, 4891) and a kind 9
     /// carrying `e`/`q` tags with [`SessionError::ReservedAppEvent`], in
     /// addition to the existing kind-1200/`imeta`/`stream-start` refusals.
     ///
@@ -2415,6 +2416,8 @@ impl Session {
                     | MARMOT_APP_EVENT_KIND_EDIT
                     | MARMOT_APP_EVENT_KIND_GROUP_SYSTEM
                     | MARMOT_APP_EVENT_KIND_REMOVE
+                    | MARMOT_APP_EVENT_KIND_REPORT
+                    | MARMOT_APP_EVENT_KIND_REVIEW
             )
             || (kind == MARMOT_APP_EVENT_KIND_CHAT
                 && message
@@ -2460,6 +2463,77 @@ impl Session {
         };
         let (kind, tags, content) =
             semantics::build_parts(&intent, sender_is_admin).map_err(SessionError::InvalidInput)?;
+        self.send_app_event(group, kind, tags, content, None).await
+    }
+
+    /// Report an application event inside this group (kind 1984). The
+    /// target must already be indexed as an application event of this same
+    /// group; its indexed author supplies the report's `p` tag. This is
+    /// group-internal only and never produces a public NIP-56 event.
+    ///
+    /// # Errors
+    /// [`SessionError::InvalidInput`] (`"target"`) when the target is not
+    /// indexed in this group; [`SessionError`] otherwise.
+    pub async fn report(
+        &mut self,
+        group: &GroupId,
+        target: &EventId,
+        category: ReportCategory,
+        reason: Option<String>,
+    ) -> Result<SentMessage, SessionError> {
+        let group_id = engine_gid(group);
+        let row = self
+            .provider
+            .delivered_row(&group_id, target)
+            .map_err(SessionError::Storage)?
+            .ok_or(SessionError::InvalidInput("target"))?;
+        let (kind, tags, content) =
+            semantics::report_parts(target, &AccountId(row.author), category, reason.as_deref());
+        self.send_app_event(group, kind, tags, content, None).await
+    }
+
+    /// Dismiss report events inside this group (kind 1985). References are
+    /// deduplicated in input order and must already index as kind-1984
+    /// events of this same group. The send-side admin check is a
+    /// convenience; receivers independently enforce source-epoch authority.
+    ///
+    /// # Errors
+    /// [`SessionError::NotGroupAdmin`] for a non-admin;
+    /// [`SessionError::InvalidInput`] (`"reports"`) for an empty list or a
+    /// reference that is not a same-group report;
+    /// [`SessionError`] otherwise.
+    pub async fn dismiss_reports(
+        &mut self,
+        group: &GroupId,
+        reports: &[EventId],
+        reason: Option<String>,
+    ) -> Result<SentMessage, SessionError> {
+        let group_id = engine_gid(group);
+        let admins = self.admin_set(&group_id)?;
+        if !admins.contains(&self.account().0) {
+            return Err(SessionError::NotGroupAdmin);
+        }
+        let mut seen = HashSet::new();
+        let mut ids: Vec<EventId> = Vec::with_capacity(reports.len());
+        for report in reports {
+            if seen.insert(*report) {
+                ids.push(*report);
+            }
+        }
+        if ids.is_empty() {
+            return Err(SessionError::InvalidInput("reports"));
+        }
+        for report in &ids {
+            let row = self
+                .provider
+                .delivered_row(&group_id, report)
+                .map_err(SessionError::Storage)?
+                .ok_or(SessionError::InvalidInput("reports"))?;
+            if row.kind != MARMOT_APP_EVENT_KIND_REPORT {
+                return Err(SessionError::InvalidInput("reports"));
+            }
+        }
+        let (kind, tags, content) = semantics::dismissal_parts(&ids, reason.as_deref());
         self.send_app_event(group, kind, tags, content, None).await
     }
 
@@ -3417,10 +3491,10 @@ impl Session {
     ///
     /// The delivered index lands in the same unit: every surfaced
     /// `MessageReceived`/`AgentStreamStarted` writes its
-    /// `DeliveredMessage` row; a kind 1009/5 modifier resolves against it —
-    /// held when a target is still unknown, released when every target is
-    /// indexed — and an invalidation removes the row its transport id
-    /// maps to.
+    /// `DeliveredMessage` row; a kind 1009/5/1984/1985 modifier resolves
+    /// against it — held when a target is still unknown, released when
+    /// every target is indexed — and an invalidation removes the row its
+    /// transport id maps to.
     ///
     /// # Errors
     /// [`SessionError`] for storage failures — the events stay drained but

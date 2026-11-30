@@ -16,6 +16,7 @@ import type {
   MediaAttachmentRef,
   ReaddOutcome,
   RejoinOffer,
+  ReportCategory,
   SendOutcome,
   SentMessage,
 } from "../backend/protocol.ts";
@@ -130,6 +131,27 @@ export async function removeMessage(
   target: string,
 ): Promise<SentMessage> {
   return engine.sendIntent(group, { type: "remove", target });
+}
+
+/** Report an application event inside this group. */
+export async function report(
+  engine: Engine,
+  group: string,
+  target: string,
+  category: ReportCategory,
+  reason?: string,
+): Promise<SentMessage> {
+  return engine.report(group, target, category, reason);
+}
+
+/** Dismiss report events inside this group. */
+export async function dismissReports(
+  engine: Engine,
+  group: string,
+  reports: string[],
+  reason?: string,
+): Promise<SentMessage> {
+  return engine.dismissReports(group, reports, reason);
 }
 
 /** Grant or revoke `account`'s admin flag. */

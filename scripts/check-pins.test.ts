@@ -26,6 +26,8 @@ const SPEC_FILES: Record<string, Uint8Array> = {
   "3rdparty/marmot/foundation/errors.md": new TextEncoder().encode("errors"),
   "vectors/spec/foundation/registries.md": new TextEncoder().encode("registries"),
   "vectors/spec/foundation/errors.md": new TextEncoder().encode("errors"),
+  "3rdparty/marmot/features/content-moderation.md": new TextEncoder().encode("moderation"),
+  "vectors/spec/features/content-moderation.md": new TextEncoder().encode("moderation"),
 };
 
 /**
