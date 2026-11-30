@@ -19,18 +19,19 @@ use crate::protocol::{
     AcknowledgeMessagesRequest, AttachmentData, AuditKeyPackageSlotRequest,
     AwaitingDurabilityResult, CallEnvelope, Config, ConfigProbe, ConfirmRejoinRequest,
     CreateGroupRequest, DeclineRejoinRequest, DisbandRequest, DiscardAttachmentRequest,
-    DrainResponse, EnableDisbandingRequest, EnsureKeyPackageRequest, ForgetGroupRequest,
-    GroupCreatedResult, GroupResult, GroupsResult, HistoryFetchedRequest, InboxRelaysResult,
-    IngestRequest, IngestedResult, InviteRequest, KeyPackagesResult, LeaveRequest,
-    MAX_PAYLOAD_BYTES, MAX_REQUEST_BYTES, MediaAttachmentRef, MessageSentResult, OpResult,
-    OpenAttachmentRequest, OpenResponse, OutboundResult, PROTOCOL_VERSION, Payload,
+    DismissReportsRequest, DrainResponse, EnableDisbandingRequest, EnsureKeyPackageRequest,
+    ForgetGroupRequest, GroupCreatedResult, GroupResult, GroupsResult, HistoryFetchedRequest,
+    InboxRelaysResult, IngestRequest, IngestedResult, InviteRequest, KeyPackagesResult,
+    LeaveRequest, MAX_PAYLOAD_BYTES, MAX_REQUEST_BYTES, MediaAttachmentRef, MessageSentResult,
+    OpResult, OpenAttachmentRequest, OpenResponse, OutboundResult, PROTOCOL_VERSION, Payload,
     PublishInboxRelaysRequest, PublishResolutionResult, REQUEST_TYPES, ReaddMemberRequest,
     ReaddResult, ReadyResult, RejoinOffersRequest, RejoinOffersResult, RemoveMembersRequest,
-    ReportPublishRequest, Request, Response, SealAttachmentRequest, SealedAttachmentResult,
-    SelectKeyPackagesRequest, SelfUpdateRequest, SendIntentRequest, SendMediaRequest,
-    SendMessageRequest, SendOutcomeResult, SetAdminRequest, SetGroupAvatarRequest,
-    SetRetentionRequest, SignOutRequest, SignerReply, SignerRequest, SignerResult, TickedResult,
-    UpdateAppComponentsRequest, UpdateGroupProfileRequest, decode, encode, invalid, reason_label,
+    ReportPublishRequest, ReportRequest, Request, Response, SealAttachmentRequest,
+    SealedAttachmentResult, SelectKeyPackagesRequest, SelfUpdateRequest, SendIntentRequest,
+    SendMediaRequest, SendMessageRequest, SendOutcomeResult, SetAdminRequest,
+    SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest, SignerReply, SignerRequest,
+    SignerResult, TickedResult, UpdateAppComponentsRequest, UpdateGroupProfileRequest, decode,
+    encode, invalid, reason_label,
 };
 use crate::rows::decode_rows;
 use crate::signer::{QueueSigner, SignerState};
@@ -415,6 +416,8 @@ impl<H: Host> Bridge<H> {
             }
             Request::SendMessage(args) => self.run(op_send_message(args), Vec::new()),
             Request::SendIntent(args) => self.run(op_send_intent(args), Vec::new()),
+            Request::Report(args) => self.run(op_report(args), Vec::new()),
+            Request::DismissReports(args) => self.run(op_dismiss_reports(args), Vec::new()),
             Request::SetAdmin(args) => self.run(op_set_admin(args), Vec::new()),
             Request::SetGroupAvatar(args) => self.run(op_set_group_avatar(args), Vec::new()),
             Request::SetRetention(args) => self.run(op_set_retention(args), Vec::new()),
@@ -1285,6 +1288,27 @@ fn op_send_intent(args: SendIntentRequest) -> impl FnOnce(Box<Session>) -> OpFut
     let group = core::GroupId(args.group);
     let intent: core::MessageIntent = args.intent.into();
     op_sent(move |session| Box::pin(async move { session.send_intent(&group, intent).await }))
+}
+
+/// `report` as an operation future.
+fn op_report(args: ReportRequest) -> impl FnOnce(Box<Session>) -> OpFuture {
+    let group = core::GroupId(args.group);
+    let target = core::EventId(args.target);
+    let category: core::ReportCategory = args.category.into();
+    let reason = args.reason;
+    op_sent(move |session| {
+        Box::pin(async move { session.report(&group, &target, category, reason).await })
+    })
+}
+
+/// `dismiss_reports` as an operation future.
+fn op_dismiss_reports(args: DismissReportsRequest) -> impl FnOnce(Box<Session>) -> OpFuture {
+    let group = core::GroupId(args.group);
+    let reports: Vec<core::EventId> = args.reports.into_iter().map(core::EventId).collect();
+    let reason = args.reason;
+    op_sent(move |session| {
+        Box::pin(async move { session.dismiss_reports(&group, &reports, reason).await })
+    })
 }
 
 /// `set_admin` as an operation future.

@@ -7,7 +7,8 @@ variant tag to one canonical encoding. `config.json` is one open config and
 
 Encoding rules: UTF-8 JSON; byte arrays are lowercase hex strings; `u64`
 values are decimal strings; `u8`/`u16`/`u32` are JSON numbers; options are
-always present (`null` when absent). Data-carrying enums are internally
+always present (`null` when absent — a report semantics `category: null`
+is the client layer's `unmapped` category). Data-carrying enums are internally
 tagged `"type"` (the error enum uses `"kind"`), fieldless enums are plain
 `snake_case` strings.
 
@@ -34,6 +35,7 @@ cases (`invalid_request`/`"payload"`, `too_large`).
 | `send_outcome.json` | `SendOutcome` |
 | `message_intent.json` | `MessageIntent` |
 | `semantics.json` | `Semantics` |
+| `report_category.json` | `ReportCategory` |
 | `drop_reason.json` | `DropReason` |
 | `publish_resolution.json` | `PublishResolution` |
 | `input_outcome.json` | `InputOutcome` |

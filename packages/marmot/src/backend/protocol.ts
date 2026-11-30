@@ -1,5 +1,5 @@
 /**
- * TypeScript mirror of the mk-bridge JSON wire protocol (`PROTOCOL_VERSION` 11). Decoded
+ * TypeScript mirror of the mk-bridge JSON wire protocol (`PROTOCOL_VERSION` 12). Decoded
  * representation: `u64` fields arrive as decimal strings and decode to `bigint`; identifiers (event
  * ids, pubkeys, group ids, nostr group ids, signatures, outbound ids, hashes, nonces) decode to
  * validated lowercase hex `string`s; payload blobs (`key_package`, component `data`, attachment
@@ -17,7 +17,7 @@ import type { InputCategory } from "../core/errors.ts";
 export type Complete<T extends never> = T;
 
 /** Wire protocol version. Bumped on any breaking schema change. */
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 /** Maximum number of binary payloads one call may carry. */
 export const MAX_PAYLOADS = 8;
@@ -202,6 +202,26 @@ export type GroupAvatar = {
   thumbhash: string | undefined;
 };
 
+/** A NIP-56 report category accepted by the typed moderation API. */
+export type ReportCategory =
+  | "nudity"
+  | "malware"
+  | "profanity"
+  | "illegal"
+  | "spam"
+  | "impersonation"
+  | "other";
+
+export const REPORT_CATEGORIES = [
+  "nudity",
+  "malware",
+  "profanity",
+  "illegal",
+  "spam",
+  "impersonation",
+  "other",
+] as const;
+
 /** A typed application-message intent (`send_intent`). */
 export type MessageIntent =
   | { type: "chat"; content: string; replyTo: string | undefined }
@@ -243,6 +263,14 @@ export type Semantics =
   | { type: "chat"; replyTo: string | undefined }
   | { type: "reaction"; target: string; emoji: string }
   | { type: "removal"; target: string }
+  | {
+      type: "report";
+      target: string;
+      author: string;
+      category: ReportCategory | "unmapped";
+      reason: string | undefined;
+    }
+  | { type: "report_dismissed"; reports: string[] }
   | { type: "edit"; target: string; content: string }
   | { type: "deletion"; targets: string[] }
   | { type: "unreact"; reactions: string[] }
@@ -253,6 +281,8 @@ export const SEMANTICS_TYPES = [
   "chat",
   "reaction",
   "removal",
+  "report",
+  "report_dismissed",
   "edit",
   "deletion",
   "unreact",
@@ -823,6 +853,14 @@ export type BridgeRequest =
   | { type: "update_app_components"; group: string; updates: ComponentUpdate[] }
   | { type: "send_message"; group: string; message: AppMessage }
   | { type: "send_intent"; group: string; intent: MessageIntent }
+  | {
+      type: "report";
+      group: string;
+      target: string;
+      category: ReportCategory;
+      reason: string | undefined;
+    }
+  | { type: "dismiss_reports"; group: string; reports: string[]; reason: string | undefined }
   | { type: "set_admin"; group: string; account: string; admin: boolean }
   | { type: "set_group_avatar"; group: string; avatar: GroupAvatar | undefined }
   | { type: "set_retention"; group: string; seconds: bigint }
@@ -874,6 +912,7 @@ export const REQUEST_TYPES = [
   "decline_rejoin",
   "disband",
   "discard_attachment",
+  "dismiss_reports",
   "enable_disbanding",
   "ensure_key_package",
   "forget_group",
@@ -889,6 +928,7 @@ export const REQUEST_TYPES = [
   "readd_member",
   "rejoin_offers",
   "remove_members",
+  "report",
   "report_publish",
   "seal_attachment",
   "select_key_packages",

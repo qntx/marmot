@@ -13,6 +13,10 @@ local `3rdparty/marmot` checkout when present.
 - `spec/foundation/errors.md` — the shared result/rejection vocabulary
   (input categories, dispositions, named outcomes). Parsed by
   `packages/marmot/tests/errors.test.ts` the same way.
+- `spec/features/content-moderation.md` — the typed report/dismissal wire
+  shape, category registry, label namespace, source-epoch authority rule,
+  and malformed-reference behavior implemented by mk-core and the bridge
+  moderation APIs.
 
 - `bridge/` — canonical JSON encodings for the `mk-bridge` host protocol,
   one file per wire enum plus `config.json`/`call.json` envelopes (see
@@ -25,7 +29,7 @@ here alongside `parity.json` in later milestones.
 
 - `mdk/` — byte-for-byte copies of the MDK cgka-conformance-simulator vector
   fixtures (top-level `*.v1.json`, `incidents/*.json`, `manifest.v1.json`),
-  frozen at the MDK pin in `upstream.json` (`mdk.rev`, tag `v0.18.0`).
+  frozen at the MDK pin in `upstream.json` (`mdk.rev`, tag `v0.19.0`).
   Provenance (repository, tag, rev, source path, SHA-256 per file) lives in
   `mdk/PROVENANCE.md`; `bun run check:pins` verifies the copies against a
   local `3rdparty/mdk` checkout when present. `crates/conformance` replays

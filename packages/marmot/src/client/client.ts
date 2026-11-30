@@ -30,6 +30,7 @@ import type {
   NostrEvent,
   ReaddOutcome,
   RejoinOffer,
+  ReportCategory,
   SendOutcome,
   SentMessage,
 } from "../backend/protocol.ts";
@@ -553,6 +554,21 @@ export class MarmotClient {
   /** Admin removal of `target`. */
   async removeMessage(group: string, target: string): Promise<SentMessage> {
     return this.op(async (engine) => groups.removeMessage(engine, group, target));
+  }
+
+  /** Report an application event inside this group. */
+  async report(
+    group: string,
+    target: string,
+    category: ReportCategory,
+    reason?: string,
+  ): Promise<SentMessage> {
+    return this.op(async (engine) => groups.report(engine, group, target, category, reason));
+  }
+
+  /** Dismiss report events inside this group. */
+  async dismissReports(group: string, reports: string[], reason?: string): Promise<SentMessage> {
+    return this.op(async (engine) => groups.dismissReports(engine, group, reports, reason));
   }
 
   /** Grant or revoke `account`'s admin flag. */

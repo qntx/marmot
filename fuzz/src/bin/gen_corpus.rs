@@ -257,6 +257,78 @@ async fn main() {
         &mk_bridge::encode_rows(&rows),
     );
 
+    // semantics: valid typed moderation reports/dismissals plus a many-reference
+    // dismissal input. Layout documented in `fuzz_targets/semantics.rs`.
+    let semantics_seed = |kind: u64, grant: u8, known_kind: u64, tags: &str| {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&kind.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&u64::MAX.to_le_bytes());
+        bytes.push(grant);
+        bytes.push(1); // final_attempt
+        bytes.extend_from_slice(&[0x99u8; 32]); // sender
+        bytes.push(1); // one known target
+        bytes.extend_from_slice(&[0x11u8; 32]); // target/report id
+        bytes.extend_from_slice(&[0x22u8; 32]); // target author
+        bytes.extend_from_slice(&known_kind.to_le_bytes());
+        bytes.extend_from_slice(tags.as_bytes());
+        bytes
+    };
+    let target = "11".repeat(32);
+    let author = "22".repeat(32);
+    write(
+        &corpus,
+        "semantics",
+        "report-valid",
+        &semantics_seed(
+            1984,
+            0,
+            9,
+            &format!("reason\ne\t{target}\tspam\np\t{author}"),
+        ),
+    );
+    write(
+        &corpus,
+        "semantics",
+        "report-unknown-category",
+        &semantics_seed(
+            1984,
+            0,
+            9,
+            &format!("\ne\t{target}\tfuture-category\np\t{author}"),
+        ),
+    );
+    write(
+        &corpus,
+        "semantics",
+        "dismissal-valid",
+        &semantics_seed(
+            1985,
+            2,
+            1984,
+            &format!(
+                "reviewed\nL\tmarmot.report-review.v1\nl\tdismissed\tmarmot.report-review.v1\ne\t{target}"
+            ),
+        ),
+    );
+    let overflow_refs = (0..101)
+        .map(|index| format!("e\t{:064x}", index))
+        .collect::<Vec<_>>()
+        .join("\n");
+    write(
+        &corpus,
+        "semantics",
+        "dismissal-many-references",
+        &semantics_seed(
+            1985,
+            2,
+            1984,
+            &format!(
+                "\nL\tmarmot.report-review.v1\nl\tdismissed\tmarmot.report-review.v1\n{overflow_refs}"
+            ),
+        ),
+    );
+
     // session_rows: a group, one sent message, and an outbound item still
     // staged (no take_outbound since the send) — the durable frontier after
     // every commit is acknowledged.
@@ -268,6 +340,7 @@ async fn main() {
             invitees: Vec::new(),
             admins: Vec::new(),
             components: Vec::new(),
+            own_devices: Vec::new(),
         })
         .await
         .expect("create group");
@@ -293,7 +366,7 @@ async fn main() {
     stall_key.extend_from_slice(&(group.0.len() as u32).to_be_bytes());
     stall_key.extend_from_slice(&group.0);
     let stall_value = serde_json::to_vec(&serde_json::json!({
-        "epoch": session.group(&group).expect("snapshot").epoch,
+        "epoch": session.group(&group).expect("snapshot").expect("snapshot exists").epoch,
         "welcome": null,
         "events": [
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

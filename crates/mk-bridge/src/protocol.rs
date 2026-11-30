@@ -18,14 +18,14 @@ mod types;
 pub use request::{
     AckDurableRequest, AcknowledgeMessagesRequest, AuditKeyPackageSlotRequest,
     ConfirmRejoinRequest, CreateGroupRequest, DeclineRejoinRequest, DisbandRequest,
-    DiscardAttachmentRequest, EnableDisbandingRequest, EnsureKeyPackageRequest, ForgetGroupRequest,
-    GroupRequest, HistoryFetchedRequest, IngestRequest, InviteRequest, LeaveRequest, NoArgs,
-    OpenAttachmentRequest, PublishInboxRelaysRequest, ReaddMemberRequest, RejoinOffersRequest,
-    RemoveMembersRequest, ReportPublishRequest, Request, SealAttachmentRequest,
-    SelectKeyPackagesRequest, SelfUpdateRequest, SendIntentRequest, SendMediaRequest,
-    SendMessageRequest, SetAdminRequest, SetGroupAvatarRequest, SetRetentionRequest,
-    SignOutRequest, SignerReplyRequest, SubmitProofRequest, UpdateAppComponentsRequest,
-    UpdateGroupProfileRequest,
+    DiscardAttachmentRequest, DismissReportsRequest, EnableDisbandingRequest,
+    EnsureKeyPackageRequest, ForgetGroupRequest, GroupRequest, HistoryFetchedRequest,
+    IngestRequest, InviteRequest, LeaveRequest, NoArgs, OpenAttachmentRequest,
+    PublishInboxRelaysRequest, ReaddMemberRequest, RejoinOffersRequest, RemoveMembersRequest,
+    ReportPublishRequest, ReportRequest, Request, SealAttachmentRequest, SelectKeyPackagesRequest,
+    SelfUpdateRequest, SendIntentRequest, SendMediaRequest, SendMessageRequest, SetAdminRequest,
+    SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest, SignerReplyRequest,
+    SubmitProofRequest, UpdateAppComponentsRequest, UpdateGroupProfileRequest,
 };
 pub use result::{
     AttachmentData, AwaitingDurabilityResult, GroupCreatedResult, GroupResult, GroupsResult,
@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{BridgeError, invalid_reason};
 
 /// Wire protocol version. Bumped on any breaking schema change.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// Maximum accepted request/config byte length.
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
@@ -64,6 +64,7 @@ pub const REQUEST_TYPES: &[&str] = &[
     "decline_rejoin",
     "disband",
     "discard_attachment",
+    "dismiss_reports",
     "enable_disbanding",
     "ensure_key_package",
     "forget_group",
@@ -79,6 +80,7 @@ pub const REQUEST_TYPES: &[&str] = &[
     "readd_member",
     "rejoin_offers",
     "remove_members",
+    "report",
     "report_publish",
     "seal_attachment",
     "select_key_packages",

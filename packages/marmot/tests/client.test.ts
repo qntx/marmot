@@ -281,6 +281,8 @@ function scriptedBackend(script: Script): {
                       };
                     case "send_media":
                     case "send_intent":
+                    case "report":
+                    case "dismiss_reports":
                       return script.sent;
                     case "set_admin":
                     case "set_group_avatar":
@@ -2200,6 +2202,21 @@ describe("MarmotClient", () => {
     await fixture.client.close();
   });
 
+  test("typed moderation methods issue report requests", async () => {
+    const fixture = await open(freshScript());
+    const target = "dd".repeat(32);
+    const reports = ["ee".repeat(32), "ff".repeat(32)];
+    await fixture.client.report(GROUP, target, "spam", "reason");
+    await fixture.client.dismissReports(GROUP, reports, "reviewed");
+    expect(callsOf(fixture.script, "report")).toStrictEqual([
+      { type: "report", group: GROUP, target, category: "spam", reason: "reason" },
+    ]);
+    expect(callsOf(fixture.script, "dismiss_reports")).toStrictEqual([
+      { type: "dismiss_reports", group: GROUP, reports, reason: "reviewed" },
+    ]);
+    await fixture.client.close();
+  });
+
   test("admin, avatar, retention, and lifecycle ops issue the v3 requests", async () => {
     const fixture = await open(freshScript());
     const avatar = { url: "https://example.com/a.png", dim: "64x64", thumbhash: undefined };
@@ -2450,6 +2467,9 @@ describe("MarmotClient", () => {
       { type: "edit", target, content: "edited" },
       { type: "deletion", targets: [target] },
       { type: "unreact", reactions: [target] },
+      { type: "report", target, author: "bb".repeat(32), category: "spam", reason: "why" },
+      { type: "report", target, author: "bb".repeat(32), category: "unmapped", reason: undefined },
+      { type: "report_dismissed", reports: [target] },
     ];
     script.drains.push(
       { type: "events", events: [] },

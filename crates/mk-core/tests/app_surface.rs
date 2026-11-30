@@ -817,7 +817,7 @@ mod app_surface_tests {
         flush(&mut a, &relay).await;
 
         let target = "ab".repeat(32);
-        for kind in [5u16, 7, 1009, 1210, 4891] {
+        for kind in [5u16, 7, 1009, 1210, 1984, 1985, 4891] {
             let before = a.host.batches().len();
             let res = a
                 .session

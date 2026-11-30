@@ -439,14 +439,38 @@ async fn every_request_variant() {
         .await,
     );
     // Protocol-v4 app surface requests against the live group.
-    mark!(
-        "send_intent",
-        &a.call(Request::SendIntent(SendIntentRequest {
+    let response = a
+        .call(Request::SendIntent(SendIntentRequest {
             group: group.clone(),
             intent: MessageIntent::Chat {
                 content: "typed".to_owned(),
                 reply_to: None,
             },
+        }))
+        .await;
+    mark!("send_intent", &response);
+    let OpResult::MessageSent(typed_sent) = ok_result(response) else {
+        panic!("send_intent coverage")
+    };
+    let typed_target = hex_to_32(&typed_sent.message.id);
+    let response = a
+        .call(Request::Report(ReportRequest {
+            group: group.clone(),
+            target: typed_target,
+            category: ReportCategory::Spam,
+            reason: Some("coverage".to_owned()),
+        }))
+        .await;
+    mark!("report", &response);
+    let OpResult::MessageSent(report_sent) = ok_result(response) else {
+        panic!("report coverage")
+    };
+    mark!(
+        "dismiss_reports",
+        &a.call(Request::DismissReports(DismissReportsRequest {
+            group: group.clone(),
+            reports: vec![hex_to_32(&report_sent.message.id)],
+            reason: None,
         }))
         .await,
     );

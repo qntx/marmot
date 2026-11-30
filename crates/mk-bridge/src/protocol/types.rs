@@ -494,6 +494,54 @@ impl From<core::GroupAvatar> for GroupAvatar {
     }
 }
 
+/// A NIP-56 report category.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportCategory {
+    /// Nudity or sexual content.
+    Nudity,
+    /// Malware or harmful software.
+    Malware,
+    /// Profanity or hateful speech.
+    Profanity,
+    /// Illegal content.
+    Illegal,
+    /// Spam.
+    Spam,
+    /// Impersonation.
+    Impersonation,
+    /// Another `other` report.
+    Other,
+}
+
+impl From<ReportCategory> for core::ReportCategory {
+    fn from(category: ReportCategory) -> Self {
+        match category {
+            ReportCategory::Nudity => Self::Nudity,
+            ReportCategory::Malware => Self::Malware,
+            ReportCategory::Profanity => Self::Profanity,
+            ReportCategory::Illegal => Self::Illegal,
+            ReportCategory::Spam => Self::Spam,
+            ReportCategory::Impersonation => Self::Impersonation,
+            ReportCategory::Other => Self::Other,
+        }
+    }
+}
+
+impl From<core::ReportCategory> for ReportCategory {
+    fn from(category: core::ReportCategory) -> Self {
+        match category {
+            core::ReportCategory::Nudity => Self::Nudity,
+            core::ReportCategory::Malware => Self::Malware,
+            core::ReportCategory::Profanity => Self::Profanity,
+            core::ReportCategory::Illegal => Self::Illegal,
+            core::ReportCategory::Spam => Self::Spam,
+            core::ReportCategory::Impersonation => Self::Impersonation,
+            core::ReportCategory::Other => Self::Other,
+        }
+    }
+}
+
 /// A typed application-message intent (`send_intent`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -627,6 +675,26 @@ pub enum Semantics {
         #[serde(with = "hex_str")]
         target: [u8; 32],
     },
+    /// A group-internal report of `target`. `category: null` means the
+    /// wire category was not recognized (`unmapped` at the client layer).
+    Report {
+        /// The reported application event's inner id, hex.
+        #[serde(with = "hex_str")]
+        target: [u8; 32],
+        /// The reported event's author, hex.
+        #[serde(with = "hex_str")]
+        author: [u8; 32],
+        /// The recognized category, or `null` for an unmapped category.
+        category: Option<ReportCategory>,
+        /// Optional explanatory content.
+        reason: Option<String>,
+    },
+    /// An authorized admin dismissal of report events.
+    ReportDismissed {
+        /// The dismissed reports' inner event ids, hex each.
+        #[serde(with = "hex_str_seq")]
+        reports: Vec<[u8; 32]>,
+    },
     /// A kind-1009 edit the index authorized: `content` replaces
     /// `target`'s body.
     Edit {
@@ -667,6 +735,20 @@ impl From<core::Semantics> for Semantics {
                 emoji,
             },
             core::Semantics::Removal { target } => Self::Removal { target: target.0 },
+            core::Semantics::Report {
+                target,
+                author,
+                category,
+                reason,
+            } => Self::Report {
+                target: target.0,
+                author: author.0,
+                category: category.map(ReportCategory::from),
+                reason,
+            },
+            core::Semantics::ReportDismissed { reports } => Self::ReportDismissed {
+                reports: reports.into_iter().map(|id| id.0).collect(),
+            },
             core::Semantics::Edit { target, content } => Self::Edit {
                 target: target.0,
                 content,
@@ -690,9 +772,9 @@ impl From<core::Semantics> for Semantics {
 pub enum DropReason {
     /// The message's source-epoch retention elapsed before drain.
     Expired,
-    /// Kind 4891 without granted moderation authority.
+    /// Kind 1985 or 4891 without granted moderation authority.
     Unauthorized,
-    /// Kind 5 or 1009: unverifiable on receive.
+    /// Kind 5, 1009, 1984 or 1985: unverifiable on receive.
     Unverifiable,
     /// The event's tags or payload failed validation.
     Malformed,
@@ -1450,6 +1532,10 @@ impl From<core::GroupChange> for GroupChange {
 }
 
 /// Events the session surfaces to the host.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one wire event enum; the large message record is the common payload, not a hot-path size optimization target"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SessionEvent {

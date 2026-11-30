@@ -65,10 +65,18 @@ fuzz_target!(|data: &[u8]| {
             assert!(emoji.chars().count() <= 64);
         }
         FuzzClassified::Modifier(modifier) => {
-            if let FuzzModifier::Delete { targets } = &modifier {
-                assert!((1..=100).contains(&targets.len()));
-                let distinct: HashSet<_> = targets.iter().collect();
-                assert_eq!(distinct.len(), targets.len());
+            match &modifier {
+                FuzzModifier::Delete { targets } => {
+                    assert!((1..=100).contains(&targets.len()));
+                    let distinct: HashSet<_> = targets.iter().collect();
+                    assert_eq!(distinct.len(), targets.len());
+                }
+                FuzzModifier::Dismissal { reports } => {
+                    assert!(!reports.is_empty());
+                    let distinct: HashSet<_> = reports.iter().collect();
+                    assert_eq!(distinct.len(), reports.len());
+                }
+                FuzzModifier::Edit { .. } | FuzzModifier::Report { .. } => {}
             }
             let _ = testing::resolve_modifier(&modifier, sender, &known, final_attempt);
         }

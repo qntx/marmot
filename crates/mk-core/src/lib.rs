@@ -84,7 +84,7 @@ pub use mls::KvOpenMlsStorage;
 pub use outbox::{Outbound, OutboundPurpose, PublishResolution, RelayResult, RelayStatus};
 pub use provider::{INGRESS_DEDUP_MARKER_CAPACITY, KvStorageProvider};
 pub use rejoin::{ReaddOutcome, RejoinOffer};
-pub use semantics::{DropReason, MessageIntent, Semantics};
+pub use semantics::{DropReason, MessageIntent, ReportCategory, Semantics};
 pub use session::OpenError as SessionOpenError;
 pub use session::{
     AppMessage, AttachmentInput, ComponentUpdate, CreateGroup, DestinationPolicy, GroupAccess,
