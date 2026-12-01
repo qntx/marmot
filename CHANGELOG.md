@@ -9,7 +9,7 @@ A `vX.Y.Z` tag runs `publish-npm.yml`, which publishes `@qntx/marmot`,
 `@qntx/marmot-wasm` and `@qntx/marmot-native` at one lockstep version through
 npm trusted publishing (OIDC).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-02
 
 ### Changed (BREAKING)
 
