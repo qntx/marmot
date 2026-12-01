@@ -2486,7 +2486,6 @@ async function run(): Promise<void> {
           relays: [url],
           invitees: kps,
           admins: [],
-          components: [],
         });
         const gid = created.id;
         // A Welcome lands as a pending invite; when the devices are
@@ -2584,7 +2583,6 @@ async function run(): Promise<void> {
           relays: [url],
           invitees: wnKps,
           admins: [],
-          components: [],
         });
         const gid = created.id;
         const joined = await waitFor(

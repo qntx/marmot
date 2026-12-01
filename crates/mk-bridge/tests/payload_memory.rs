@@ -131,14 +131,8 @@ fn random_bytes(len: usize) -> Vec<u8> {
     out
 }
 
-fn media_component() -> ComponentUpdate {
-    let policy =
-        mk_core::media::EncryptedMediaPolicy::blossom(&["https://blob.example/".to_owned()]);
-    let update = policy.to_component().expect("component encodes");
-    ComponentUpdate {
-        component_id: update.component_id,
-        data: update.data,
-    }
+fn media_policy() -> EncryptedMediaPolicy {
+    mk_core::media::EncryptedMediaPolicy::blossom(&["https://blob.example/".to_owned()]).into()
 }
 
 struct MediaSetup {
@@ -169,7 +163,7 @@ async fn media_setup(size: usize) -> (Member, Member, FakeRelay, MediaSetup, Vec
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: vec![media_component()],
+            encrypted_media: Some(media_policy()),
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {

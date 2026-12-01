@@ -59,6 +59,57 @@ fn media_component() -> ComponentUpdate {
     }
 }
 
+/// The same media policy in its decoded bridge-wire form.
+fn media_policy() -> EncryptedMediaPolicy {
+    mk_core::media::EncryptedMediaPolicy::blossom(&["https://blob.example/".to_owned()]).into()
+}
+
+/// Off-spec encrypted-media policies, one per validation rule the bridge
+/// must reject before encoding or staging anything.
+fn invalid_media_policies() -> Vec<(&'static str, EncryptedMediaPolicy)> {
+    let endpoint = |locator_kind: &str, base_url: &str| BlobEndpoint {
+        locator_kind: locator_kind.to_owned(),
+        base_url: base_url.to_owned(),
+    };
+    let blossom = |base_url: &str| EncryptedMediaPolicy {
+        allowed_locator_kinds: vec!["blossom-v1".to_owned()],
+        endpoints: vec![endpoint("blossom-v1", base_url)],
+    };
+    vec![
+        (
+            "empty allowed kinds",
+            EncryptedMediaPolicy {
+                allowed_locator_kinds: Vec::new(),
+                endpoints: Vec::new(),
+            },
+        ),
+        (
+            "endpoint kind not allowed",
+            EncryptedMediaPolicy {
+                allowed_locator_kinds: vec!["blossom-v1".to_owned()],
+                endpoints: vec![endpoint("ipfs-v0", "https://media.example")],
+            },
+        ),
+        ("userinfo", blossom("https://u:p@media.example")),
+        ("query", blossom("https://media.example/?a=1")),
+        ("fragment", blossom("https://media.example/#f")),
+        ("scheme", blossom("ftp://media.example")),
+    ]
+}
+
+fn assert_invalid_media_policy(response: &Response, name: &str) {
+    assert_eq!(error_kind(response), "media", "{name}");
+    assert_eq!(error_reason(response), "invalid_policy", "{name}");
+}
+
+async fn take_outbound_items(member: &mut Member) -> Vec<Outbound> {
+    let response = member.call(Request::TakeOutbound(NoArgs {})).await;
+    let OpResult::Outbound(OutboundResult { items }) = ok_result(response) else {
+        panic!("take_outbound")
+    };
+    items
+}
+
 fn attachment_plaintext() -> Vec<u8> {
     vec![0x70, 0x69, 0x63]
 }
@@ -165,7 +216,7 @@ async fn every_request_variant() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: vec![media_component()],
+            encrypted_media: Some(media_policy()),
         }))
         .await;
     mark!("create_group", &response);
@@ -266,6 +317,22 @@ async fn every_request_variant() {
         .await,
     );
     mark!(
+        "set_encrypted_media_policy",
+        &a.call(Request::SetEncryptedMediaPolicy(
+            SetEncryptedMediaPolicyRequest {
+                group: group.clone(),
+                policy: EncryptedMediaPolicy {
+                    allowed_locator_kinds: vec!["blossom-v1".to_owned()],
+                    endpoints: vec![BlobEndpoint {
+                        locator_kind: "blossom-v1".to_owned(),
+                        base_url: "https://blob.example/".to_owned(),
+                    }],
+                },
+            },
+        ))
+        .await,
+    );
+    mark!(
         "self_update",
         &a.call(Request::SelfUpdate(SelfUpdateRequest {
             group: group.clone(),
@@ -298,9 +365,8 @@ async fn every_request_variant() {
     };
     assert_eq!(sealed.ciphertext, Payload(0));
     let sealed_ciphertext = sealed_payloads.into_iter().next().expect("sealed payload");
-    mark!(
-        "send_media",
-        &a.call(Request::SendMedia(SendMediaRequest {
+    let sent_media = a
+        .call(Request::SendMedia(SendMediaRequest {
             group: group.clone(),
             caption: "pic".to_owned(),
             attachments: vec![MediaAttachmentRef {
@@ -309,7 +375,18 @@ async fn every_request_variant() {
             }],
             tags: Vec::new(),
         }))
-        .await,
+        .await;
+    mark!("send_media", &sent_media);
+    let OpResult::MediaSent(sent_media) = ok_result(sent_media) else {
+        panic!("send_media result")
+    };
+    assert_eq!(sent_media.attachments.len(), 1);
+    assert_eq!(sent_media.attachments[0].locators, vec![locator()]);
+    assert_eq!(sent_media.attachments[0].media_type, "image/png");
+    assert_eq!(sent_media.attachments[0].filename, "pic.png");
+    assert_eq!(
+        sent_media.attachments[0].ciphertext_sha256,
+        sealed.ciphertext_sha256
     );
     a.publish(&mut relay).await;
 
@@ -600,7 +677,7 @@ async fn full_flow() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -731,7 +808,7 @@ async fn groups_keeps_removed_copy_until_forget() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -897,7 +974,7 @@ async fn durability_gate() {
             invitees: Vec::new(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -1137,7 +1214,7 @@ async fn signer_refusal() {
                 }],
                 own_devices: Vec::new(),
                 admins: Vec::new(),
-                components: Vec::new(),
+                encrypted_media: None,
             }))
             .await;
         assert!(
@@ -1248,7 +1325,7 @@ async fn signer_invalid_payload() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     assert!(
@@ -1342,7 +1419,7 @@ async fn signer_pending_lists_only_outstanding_requests() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     assert!(
@@ -1436,7 +1513,7 @@ async fn ingest_order_invariance() {
             invitees,
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -1661,7 +1738,7 @@ async fn protocol_errors() {
         invitees: Vec::new(),
         own_devices: Vec::new(),
         admins: Vec::new(),
-        components: Vec::new(),
+        encrypted_media: None,
     }));
     assert!(
         matches!(response, Response::Error { .. }),
@@ -1737,7 +1814,7 @@ async fn run_scenario(
                         }],
                         own_devices: Vec::new(),
                         admins: Vec::new(),
-                        components: Vec::new(),
+                        encrypted_media: None,
                     }))
                     .await;
                 match response {
@@ -1968,7 +2045,7 @@ async fn crash_consistency() {
             invitees,
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -2128,7 +2205,7 @@ async fn app_surface() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -2410,7 +2487,7 @@ async fn app_surface() {
             invitees: Vec::new(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(temp) = ok_result(response) else {
@@ -2482,7 +2559,7 @@ async fn held_edit_releases_as_edit() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -2594,7 +2671,7 @@ async fn send_pacing_rate_exceeded() {
             invitees: Vec::new(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -2639,6 +2716,194 @@ async fn send_pacing_rate_exceeded() {
     assert!(items.is_empty(), "refused send staged nothing: {items:?}");
 }
 
+/// The encrypted-media component crosses the bridge as decoded policy only:
+/// creation installs it, the typed setter replaces it through the spec codec,
+/// and an off-spec policy fails before any component bytes exist.
+#[tokio::test(flavor = "current_thread")]
+async fn encrypted_media_policy_is_typed_over_the_bridge() {
+    let mut relay = FakeRelay::new();
+    let mut a = Member::new();
+    a.open().await;
+    let response = a
+        .call(Request::CreateGroup(CreateGroupRequest {
+            name: "typed-media".to_owned(),
+            description: String::new(),
+            relays: vec![RELAY.to_owned()],
+            invitees: Vec::new(),
+            own_devices: Vec::new(),
+            admins: Vec::new(),
+            encrypted_media: Some(media_policy()),
+        }))
+        .await;
+    let OpResult::GroupCreated(created) = ok_result(response) else {
+        panic!("create_group")
+    };
+    let live = created.group.live.as_ref().expect("live snapshot");
+    assert_eq!(live.encrypted_media, Some(media_policy()));
+
+    let replacement = EncryptedMediaPolicy {
+        allowed_locator_kinds: vec!["blossom-v1".to_owned()],
+        endpoints: vec![
+            BlobEndpoint {
+                locator_kind: "blossom-v1".to_owned(),
+                base_url: "https://one.example/".to_owned(),
+            },
+            BlobEndpoint {
+                locator_kind: "blossom-v1".to_owned(),
+                base_url: "https://two.example/".to_owned(),
+            },
+        ],
+    };
+    let response = a
+        .call(Request::SetEncryptedMediaPolicy(
+            SetEncryptedMediaPolicyRequest {
+                group: created.group.id.clone(),
+                policy: replacement.clone(),
+            },
+        ))
+        .await;
+    let OpResult::SendOutcome(result) = ok_result(response) else {
+        panic!("set_encrypted_media_policy")
+    };
+    assert!(matches!(result.outcome, SendOutcome::Staged { .. }));
+    // The policy commit lands in the local snapshot only after the relay
+    // round-trip confirms it — the host publishes, then syncs the backlog.
+    a.publish(&mut relay).await;
+    a.sync(&mut relay, &created.group.id).await;
+    let response = a
+        .call(Request::Group(GroupRequest {
+            group: created.group.id.clone(),
+        }))
+        .await;
+    let OpResult::Group(snapshot) = ok_result(response) else {
+        panic!("group")
+    };
+    let group = snapshot.group.expect("group snapshot");
+    assert_eq!(
+        group.live.as_ref().expect("live snapshot").encrypted_media,
+        Some(replacement.clone())
+    );
+
+    for (name, policy) in invalid_media_policies() {
+        let response = a
+            .call(Request::SetEncryptedMediaPolicy(
+                SetEncryptedMediaPolicyRequest {
+                    group: created.group.id.clone(),
+                    policy,
+                },
+            ))
+            .await;
+        assert_invalid_media_policy(&response, name);
+        assert!(
+            take_outbound_items(&mut a).await.is_empty(),
+            "{name}: invalid setter staged outbound"
+        );
+    }
+
+    let response = a
+        .call(Request::Group(GroupRequest {
+            group: created.group.id,
+        }))
+        .await;
+    let OpResult::Group(snapshot) = ok_result(response) else {
+        panic!("group")
+    };
+    assert_eq!(
+        snapshot
+            .group
+            .and_then(|group| group.live)
+            .and_then(|live| live.encrypted_media),
+        Some(replacement),
+        "invalid setters leave the live policy unchanged"
+    );
+}
+
+/// Invalid media policy input on `create_group` is a typed media error and
+/// creates neither the group nor outbound work.
+#[tokio::test(flavor = "current_thread")]
+async fn invalid_media_policy_create_group_stages_nothing() {
+    let mut a = Member::new();
+    a.open().await;
+    for (name, policy) in invalid_media_policies() {
+        let response = a
+            .call(Request::CreateGroup(CreateGroupRequest {
+                name: "invalid-media".to_owned(),
+                description: String::new(),
+                relays: vec![RELAY.to_owned()],
+                invitees: Vec::new(),
+                own_devices: Vec::new(),
+                admins: Vec::new(),
+                encrypted_media: Some(policy),
+            }))
+            .await;
+        assert_invalid_media_policy(&response, name);
+        assert!(
+            take_outbound_items(&mut a).await.is_empty(),
+            "{name}: invalid create staged outbound"
+        );
+        let response = a.call(Request::Groups(NoArgs {})).await;
+        let OpResult::Groups(groups) = ok_result(response) else {
+            panic!("groups")
+        };
+        assert!(
+            groups.groups.is_empty(),
+            "{name}: invalid create made a group"
+        );
+    }
+}
+
+/// The typed media setter carries the same admin rule as every other
+/// component update: a member's attempt is `not_group_admin` and stages nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn encrypted_media_policy_requires_group_admin() {
+    let mut relay = FakeRelay::new();
+    let mut a = Member::new();
+    let mut b = Member::new();
+    a.open().await;
+    b.open().await;
+    a.publish_identity(&mut relay).await;
+    b.publish_identity(&mut relay).await;
+
+    let response = a
+        .call(Request::CreateGroup(CreateGroupRequest {
+            name: "media-admin".to_owned(),
+            description: String::new(),
+            relays: vec![RELAY.to_owned()],
+            invitees: vec![Invitee {
+                key_package: key_package_of(&relay, &b.account_hex()),
+                inbox_relays: vec![RELAY.to_owned()],
+            }],
+            own_devices: Vec::new(),
+            admins: Vec::new(),
+            encrypted_media: Some(media_policy()),
+        }))
+        .await;
+    let OpResult::GroupCreated(created) = ok_result(response) else {
+        panic!("create_group")
+    };
+    let group = created.group.id.clone();
+    a.publish(&mut relay).await;
+    let welcomes = welcomes_for(&relay, &b.account_hex());
+    b.call(Request::Ingest(IngestRequest { events: welcomes }))
+        .await;
+    b.sync(&mut relay, &group).await;
+    a.sync(&mut relay, &group).await;
+
+    let response = b
+        .call(Request::SetEncryptedMediaPolicy(
+            SetEncryptedMediaPolicyRequest {
+                group: group.clone(),
+                policy: media_policy(),
+            },
+        ))
+        .await;
+    assert_eq!(error_kind(&response), "not_group_admin");
+    assert!(
+        take_outbound_items(&mut b).await.is_empty(),
+        "non-admin refusal staged outbound"
+    );
+}
+
 /// `Debug` on a live bridge surfaces the lifecycle label and counters only —
 /// never attachment metadata parked in the pending table.
 #[tokio::test(flavor = "current_thread")]
@@ -2653,7 +2918,7 @@ async fn bridge_debug_redacts_pending_data() {
             invitees: Vec::new(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: vec![media_component()],
+            encrypted_media: Some(media_policy()),
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -2717,7 +2982,7 @@ async fn select_key_packages_over_the_wire() {
             invitees: Vec::new(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {
@@ -2872,7 +3137,7 @@ async fn group_stall_over_the_wire() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {

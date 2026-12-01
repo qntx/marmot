@@ -19,7 +19,7 @@ import type { Backend } from "../backend/port.ts";
 import type {
   AppMessage,
   AttachmentInput,
-  ComponentUpdate,
+  EncryptedMediaPolicy,
   GroupAvatar,
   GroupSnapshot,
   InputReport,
@@ -32,6 +32,7 @@ import type {
   RejoinOffer,
   ReportCategory,
   SendOutcome,
+  SentMedia,
   SentMessage,
 } from "../backend/protocol.ts";
 import * as groups from "../groups/index.ts";
@@ -116,6 +117,9 @@ export class MarmotClient {
       state,
       account: options.signer.pubkey,
       allowLoopback: this.allowLoopback,
+    });
+    this.engine.onPoisoned((error) => {
+      this.pump.emitPoisoned(new MarmotError("engine", "poisoned", error));
     });
   }
 
@@ -518,10 +522,6 @@ export class MarmotClient {
     return this.op(async (engine) => groups.updateGroupProfile(engine, group, profile));
   }
 
-  async updateAppComponents(group: string, updates: ComponentUpdate[]): Promise<SendOutcome> {
-    return this.op(async (engine) => groups.updateAppComponents(engine, group, updates));
-  }
-
   async sendMessage(group: string, message: AppMessage): Promise<SentMessage> {
     return this.op(async (engine) => groups.sendMessage(engine, group, message));
   }
@@ -591,6 +591,11 @@ export class MarmotClient {
     return this.op(async (engine) => groups.setRetention(engine, group, seconds));
   }
 
+  /** Set the group's encrypted-media policy; the bridge encodes its `0x800b` component. */
+  async setEncryptedMediaPolicy(group: string, policy: EncryptedMediaPolicy): Promise<SendOutcome> {
+    return this.op(async (engine) => groups.setEncryptedMediaPolicy(engine, group, policy));
+  }
+
   /** Request the group's terminal disband; subscriptions reconcile afterwards. */
   async disband(group: string): Promise<SendOutcome> {
     return this.op(async (engine) => {
@@ -623,7 +628,7 @@ export class MarmotClient {
    * handle before rejecting `upload_failed`. Each attachment's plaintext buffer is handed to the
    * backend at seal time and may be detached — callers must not reuse it.
    */
-  async sendMedia(group: string, media: MediaInput, upload: UploadPort): Promise<SentMessage> {
+  async sendMedia(group: string, media: MediaInput, upload: UploadPort): Promise<SentMedia> {
     const sealed = await this.op(async (engine) =>
       groups.sealAttachments(engine, group, media.attachments),
     );

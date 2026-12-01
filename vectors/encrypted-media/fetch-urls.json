@@ -1,0 +1,269 @@
+{
+  "schema": "mk-encrypted-media-fetch-urls/v1",
+  "description": "Ordered media fetch-candidate cases shared by the TypeScript mediaFetchUrls host helper and the mk-core primitive parity test. blossom-v1 is the only supported locator kind and must be allowed by policy; explicit locators precede endpoint fallbacks, exact duplicates collapse, endpoint base URLs lose every trailing slash, and unsafe destinations are omitted.",
+  "cases": [
+    {
+      "name": "ordered-explicit-then-endpoints-trailing-slashes",
+      "ciphertext_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/blob"
+        },
+        {
+          "kind": "ipfs-v0",
+          "value": "https://ipfs.example/object"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/blob"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://192.168.1.10/private"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "blossom-v1",
+            "base_url": "https://blob-one.example///"
+          },
+          {
+            "locator_kind": "blossom-v1",
+            "base_url": "https://blob-two.example//"
+          }
+        ]
+      },
+      "allow_loopback": false,
+      "expect": [
+        "https://cdn.example/blob",
+        "https://blob-one.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "https://blob-two.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    {
+      "name": "no-policy-is-unfetchable",
+      "ciphertext_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/blob"
+        }
+      ],
+      "policy": null,
+      "allow_loopback": false,
+      "expect": []
+    },
+    {
+      "name": "policy-without-blossom-v1-is-unfetchable",
+      "ciphertext_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/blob"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "ipfs-v0"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "ipfs-v0",
+            "base_url": "https://objects.example/"
+          }
+        ]
+      },
+      "allow_loopback": false,
+      "expect": []
+    },
+    {
+      "name": "kind-not-allowed-by-policy-is-skipped",
+      "ciphertext_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "locators": [
+        {
+          "kind": "other-v1",
+          "value": "https://other.example/object"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/blob"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "other-v1",
+            "base_url": "https://other-endpoint.example/"
+          },
+          {
+            "locator_kind": "blossom-v1",
+            "base_url": "https://blob.example/"
+          }
+        ]
+      },
+      "allow_loopback": false,
+      "expect": [
+        "https://cdn.example/blob",
+        "https://blob.example/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      ]
+    },
+    {
+      "name": "kind-allowed-but-unsupported-is-skipped",
+      "ciphertext_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "locators": [
+        {
+          "kind": "ipfs-v0",
+          "value": "https://ipfs.example/object"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1",
+          "ipfs-v0"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "ipfs-v0",
+            "base_url": "https://ipfs-endpoint.example/"
+          }
+        ]
+      },
+      "allow_loopback": false,
+      "expect": []
+    },
+    {
+      "name": "unsafe-locator-forms-are-omitted",
+      "ciphertext_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://192.168.1.10/private"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "http://cdn.example/plain-http"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://user:pass@cdn.example/userinfo"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/blob#fragment"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/safe?download=1"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1"
+        ],
+        "endpoints": []
+      },
+      "allow_loopback": false,
+      "expect": [
+        "https://cdn.example/safe?download=1"
+      ]
+    },
+    {
+      "name": "endpoint-duplicate-keeps-explicit-locator-position",
+      "ciphertext_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://first.example/one"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "https://blob.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "blossom-v1",
+            "base_url": "https://blob.example////"
+          }
+        ]
+      },
+      "allow_loopback": false,
+      "expect": [
+        "https://first.example/one",
+        "https://blob.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    {
+      "name": "loopback-refused-by-default",
+      "ciphertext_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/public"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "http://127.0.0.1:8080/local"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "blossom-v1",
+            "base_url": "http://localhost:7778///"
+          }
+        ]
+      },
+      "allow_loopback": false,
+      "expect": [
+        "https://cdn.example/public"
+      ]
+    },
+    {
+      "name": "loopback-plain-http-admitted-with-option",
+      "ciphertext_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "locators": [
+        {
+          "kind": "blossom-v1",
+          "value": "https://cdn.example/public"
+        },
+        {
+          "kind": "blossom-v1",
+          "value": "http://127.0.0.1:8080/local"
+        }
+      ],
+      "policy": {
+        "allowed_locator_kinds": [
+          "blossom-v1"
+        ],
+        "endpoints": [
+          {
+            "locator_kind": "blossom-v1",
+            "base_url": "http://localhost:7778///"
+          }
+        ]
+      },
+      "allow_loopback": true,
+      "expect": [
+        "https://cdn.example/public",
+        "http://127.0.0.1:8080/local",
+        "http://localhost:7778/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ]
+    }
+  ]
+}

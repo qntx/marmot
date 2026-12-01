@@ -12,7 +12,7 @@ import { decodeResponse, utf8Encode } from "@qntx/marmot/backend";
 import type { Backend, BridgeHost } from "@qntx/marmot/backend";
 
 import { createBackend, workerBackend } from "../../src/index.ts";
-import type { BridgeClass, WorkerLike } from "../../src/index.ts";
+import type { BridgeClass, WorkerBackend, WorkerLike } from "../../src/index.ts";
 import type { WorkerEvent, WorkerRequest } from "../../src/protocol.ts";
 import { installMarmotWorker } from "../../src/worker.ts";
 import type { WorkerScope } from "../../src/worker.ts";
@@ -23,19 +23,48 @@ type Port = {
   close: () => void;
 };
 
+type ControlledWorker = {
+  worker: WorkerLike;
+  fire: (type: "error" | "messageerror") => void;
+  terminates: () => number;
+};
+
+/** Wire one end of the channel as the host-side worker, with injectable error events. */
+const controlledWorker = (port: Port): ControlledWorker => {
+  const listeners = new Map<string, (event: never) => void>();
+  let terminates = 0;
+  return {
+    worker: {
+      postMessage: (message, transfer) => {
+        port.postMessage(message, transfer);
+      },
+      addEventListener: (type, listener) => {
+        if (type === "message") {
+          port.on("message", (data) => {
+            (listener as (event: { data: unknown }) => void)({ data });
+          });
+          return;
+        }
+        listeners.set(type, listener);
+      },
+      terminate: () => {
+        terminates += 1;
+        port.close();
+      },
+    },
+    fire: (type) => {
+      const listener = listeners.get(type);
+      if (listener === undefined) {
+        throw new Error(`no ${type} listener`);
+      }
+      (listener as (event: object) => void)({});
+    },
+    terminates: () => terminates,
+  };
+};
+
 /** Wire one end of the channel as the host-side `WorkerLike`. */
-const asWorker = (port: Port): WorkerLike => ({
-  postMessage: (message, transfer) => {
-    port.postMessage(message, transfer);
-  },
-  addEventListener: (type, listener) => {
-    if (type === "message") {
-      port.on("message", (data) => {
-        (listener as (event: { data: unknown }) => void)({ data });
-      });
-    }
-  },
-});
+const asWorker = (port: Port): WorkerLike => controlledWorker(port).worker;
 
 /** Wire the other end as the worker scope. */
 const asScope = (port: Port): WorkerScope => ({
@@ -96,15 +125,21 @@ const fakeBackend = (): Backend => {
 async function connect(
   options?: Parameters<typeof workerBackend>[1],
   loadBackend?: (source: unknown) => Promise<Backend>,
-): Promise<{ backend: Backend; channel: MessageChannel; commitLog: string[] }> {
+): Promise<{
+  backend: WorkerBackend;
+  channel: MessageChannel;
+  commitLog: string[];
+  workerControl: ControlledWorker;
+}> {
   const channel = new MessageChannel();
   const commitLog: string[] = [];
   installMarmotWorker(
     asScope(channel.port2 as unknown as Port),
     loadBackend ?? (async () => Promise.resolve(fakeBackend())),
   );
-  const backend = await workerBackend(asWorker(channel.port1 as unknown as Port), options);
-  return { backend, channel, commitLog };
+  const workerControl = controlledWorker(channel.port1 as unknown as Port);
+  const backend = await workerBackend(workerControl.worker, options);
+  return { backend, channel, commitLog, workerControl };
 }
 
 const host = (commitLog: string[], tag: string): BridgeHost => ({
@@ -202,13 +237,19 @@ describe("workerBackend", () => {
 
   test("a bridge trap surfaces as fatal and poisons pending and later calls", async () => {
     const { backend, channel } = await connect();
-    const handle = backend.create(host([], "a"));
+    const notices: string[] = [];
+    const handle = backend.create({
+      ...host([], "a"),
+      poisoned: (error) => {
+        notices.push(error.kind);
+      },
+    });
     const first = decodeResponse(await handle.call(utf8Encode(JSON.stringify({ trap: true })), []));
     expect(first).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
-    // Hmm: the trap happens inside the worker; the call itself never replies. Settling requires
-    // the fatal to resolve the pending entry — asserted above. Later calls are poisoned too.
+    expect(notices).toStrictEqual(["poisoned"]);
     const later = decodeResponse(await handle.call(utf8Encode("{}"), []));
     expect(later).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
+    expect(notices).toStrictEqual(["poisoned"]);
     const drain = decodeResponse({ response: await handle.drain(), payloads: [] });
     expect(drain).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
     const opened = await handle.open(utf8Encode("{}"));
@@ -235,6 +276,103 @@ describe("workerBackend", () => {
     const out = decodeResponse(await inflight);
     expect(out).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
     channel.port1.close();
+    channel.port2.close();
+  });
+
+  test.each(["error", "messageerror"] as const)(
+    "a worker %s while idle poisons every live host once",
+    async (eventType) => {
+      const { backend, channel, workerControl } = await connect();
+      const notices: string[] = [];
+      const noticing = (tag: string): BridgeHost => ({
+        ...host([], tag),
+        poisoned: (error) => {
+          notices.push(`${tag}:${error.kind}`);
+        },
+      });
+      backend.create(noticing("first"));
+      backend.create(noticing("second"));
+      workerControl.fire(eventType);
+      expect(notices).toStrictEqual(["first:poisoned", "second:poisoned"]);
+      workerControl.fire(eventType);
+      expect(notices).toHaveLength(2);
+      channel.port1.close();
+      channel.port2.close();
+    },
+  );
+
+  test("a worker-posted poisoned notice poisons every live host once", async () => {
+    const { backend, channel } = await connect();
+    const notices: string[] = [];
+    const noticing = (tag: string): BridgeHost => ({
+      ...host([], tag),
+      poisoned: (error) => {
+        notices.push(`${tag}:${error.kind}`);
+      },
+    });
+    backend.create(noticing("first"));
+    backend.create(noticing("second"));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      channel.port2.postMessage({ kind: "poisoned" } satisfies WorkerEvent);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 10);
+    });
+    expect(notices).toStrictEqual(["first:poisoned", "second:poisoned"]);
+    channel.port1.close();
+    channel.port2.close();
+  });
+
+  test("installMarmotWorker posts one poisoned notice across two handles", async () => {
+    const channel = new MessageChannel();
+    const scope = asScope(channel.port2 as unknown as Port);
+    let poisonPosts = 0;
+    installMarmotWorker(
+      {
+        postMessage: (message, transfer) => {
+          poisonPosts += Number(message.kind === "poisoned");
+          scope.postMessage(message, transfer);
+        },
+        addEventListener: scope.addEventListener,
+      },
+      async () => Promise.resolve(fakeBackend()),
+    );
+    const backend = await workerBackend(asWorker(channel.port1 as unknown as Port));
+    const notices: string[] = [];
+    const noticing = (tag: string): BridgeHost => ({
+      ...host([], tag),
+      poisoned: (error) => {
+        notices.push(`${tag}:${error.kind}`);
+      },
+    });
+    const first = backend.create(noticing("first"));
+    backend.create(noticing("second"));
+    const trapped = decodeResponse(
+      await first.call(utf8Encode(JSON.stringify({ trap: true })), []),
+    );
+    expect(trapped).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
+    expect(poisonPosts).toBe(1);
+    expect(notices).toStrictEqual(["first:poisoned", "second:poisoned"]);
+    channel.port1.close();
+    channel.port2.close();
+  });
+
+  test("close terminates the owned worker exactly once without a poison notice", async () => {
+    const { backend, channel, workerControl } = await connect();
+    const notices: string[] = [];
+    const handle = backend.create({
+      ...host([], "a"),
+      poisoned: (error) => {
+        notices.push(error.kind);
+      },
+    });
+    const inflight = handle.call(utf8Encode("{}"), []);
+    await backend.close();
+    await backend.close();
+    expect(workerControl.terminates()).toBe(1);
+    expect(notices).toStrictEqual([]);
+    const out = decodeResponse(await inflight);
+    expect(out).toStrictEqual({ type: "error", error: { kind: "poisoned" } });
     channel.port2.close();
   });
 });

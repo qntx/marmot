@@ -211,7 +211,7 @@ where
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let OpResult::GroupCreated(created) = ok_result(response) else {

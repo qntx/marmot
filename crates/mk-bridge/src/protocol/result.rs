@@ -114,6 +114,19 @@ pub struct MessageSentResult {
     pub message: SentEvent,
 }
 
+/// `send_media` result: the send plus the exact references serialized into
+/// the message's `imeta` tags.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaSentResult {
+    /// What the send produced.
+    pub outcome: SendOutcome,
+    /// The inner app event, with its canonical id.
+    pub message: SentEvent,
+    /// The attachment references in `imeta` tag order.
+    pub attachments: Vec<super::types::MediaReference>,
+}
+
 /// `seal_attachment` result: the blob to upload plus the send-time handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -221,8 +234,10 @@ pub enum OpResult {
     GroupCreated(GroupCreatedResult),
     /// A send/membership operation.
     SendOutcome(SendOutcomeResult),
-    /// `send_message`/`send_media`/`send_intent`.
+    /// `send_message`/`send_intent`.
     MessageSent(MessageSentResult),
+    /// `send_media`.
+    MediaSent(MediaSentResult),
     /// `seal_attachment`.
     SealedAttachment(SealedAttachmentResult),
     /// `open_attachment`.

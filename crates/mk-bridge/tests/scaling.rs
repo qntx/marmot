@@ -103,7 +103,7 @@ async fn send_time_is_bounded_against_history() {
             }],
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let Response::Ok { result } = response else {
@@ -168,7 +168,7 @@ async fn large_group_first_and_200_sends_stage() {
                 .collect(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let create_ms = create_start.elapsed().as_secs_f64() * 1_000.0;

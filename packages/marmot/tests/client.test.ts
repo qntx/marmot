@@ -161,6 +161,8 @@ type Script = {
   errors: Partial<Record<BridgeRequest["type"], WireError["kind"]>>;
   /** Emit `host.commit` (seq ascending) when these request types run. */
   commitOn: Array<BridgeRequest["type"]>;
+  /** When true the backend is terminal: every open/call/drain answers the poisoned envelope. */
+  poisoned: boolean;
   calls: BridgeRequest[];
 };
 
@@ -168,25 +170,36 @@ function scriptedBackend(script: Script): {
   backend: Backend;
   closed: () => boolean;
   opened: () => number;
+  hosts: BridgeHost[];
 } {
   let closed = false;
   let opened = 0;
   let seq = 0n;
+  const hosts: BridgeHost[] = [];
+  const poisonedBytes = (): Uint8Array =>
+    utf8Encode('{"type":"error","error":{"kind":"poisoned"}}');
   const inflight = new Map<string, Outbound>();
   const done = (): BridgeResponse => DONE;
   const backend: Backend = {
     name: "scripted",
     create: (host: BridgeHost) => {
+      hosts.push(host);
       const handle: BridgeHandle = {
         open: async () => {
           opened += 1;
           await Promise.resolve();
+          if (script.poisoned) {
+            return poisonedBytes();
+          }
           return utf8Encode(
             JSON.stringify(encodeOpenResponse({ type: "ready", account: ACCOUNT })),
           );
         },
         call: async (bytes, payloads) => {
           await Promise.resolve();
+          if (script.poisoned) {
+            return { response: poisonedBytes(), payloads: [] };
+          }
           const { request } = decodeCall(bytes, payloads);
           script.calls.push(request);
           const injected = script.errors[request.type];
@@ -279,7 +292,30 @@ function scriptedBackend(script: Script): {
                           handle: script.calls.filter((c) => c.type === "seal_attachment").length,
                         },
                       };
-                    case "send_media":
+                    case "send_media": {
+                      const { sent } = script;
+                      if (sent.type !== "ok" || sent.result.type !== "message_sent") {
+                        return sent;
+                      }
+                      return {
+                        type: "ok",
+                        result: {
+                          type: "media_sent",
+                          outcome: sent.result.outcome,
+                          message: sent.result.message,
+                          attachments: request.attachments.map((attachment, index) => ({
+                            locators: attachment.locators,
+                            ciphertextSha256: "ab".repeat(32),
+                            plaintextSha256: "cd".repeat(32),
+                            nonce: "01".repeat(12),
+                            mediaType: "image/png",
+                            filename: `${index}.png`,
+                            dim: undefined,
+                            thumbhash: undefined,
+                          })),
+                        },
+                      };
+                    }
                     case "send_intent":
                     case "report":
                     case "dismiss_reports":
@@ -287,6 +323,7 @@ function scriptedBackend(script: Script): {
                     case "set_admin":
                     case "set_group_avatar":
                     case "set_retention":
+                    case "set_encrypted_media_policy":
                     case "disband":
                     case "enable_disbanding":
                       return script.outcome;
@@ -324,6 +361,9 @@ function scriptedBackend(script: Script): {
         },
         drain: async () => {
           await Promise.resolve();
+          if (script.poisoned) {
+            return poisonedBytes();
+          }
           return utf8Encode(
             JSON.stringify(
               encodeDrainResponse(script.drains.shift() ?? { type: "events", events: [] }),
@@ -338,7 +378,7 @@ function scriptedBackend(script: Script): {
       return handle;
     },
   };
-  return { backend, closed: () => closed, opened: () => opened };
+  return { backend, closed: () => closed, opened: () => opened, hosts };
 }
 
 /** An echo signer: `nip44Decrypt` undoes `nip44Encrypt`, so the open probe round-trips. */
@@ -409,6 +449,7 @@ function freshScript(): Script {
     groups: [],
     nextWake: undefined,
     errors: {},
+    poisoned: false,
     keyPackages: "auto",
     outcome: {
       type: "ok",
@@ -444,6 +485,8 @@ type Fixture = {
   clock: ReturnType<typeof manualClock>;
   /** Every subscribe call the client made, in order. */
   subs: Array<{ relay: string; filters: RelayFilter[] }>;
+  /** The host objects the engine handed to the backend, in create order. */
+  hosts: BridgeHost[];
 };
 
 async function open(
@@ -474,8 +517,9 @@ async function open(
       return inner.subscribe(relay, filters, handlers);
     },
   };
+  const scripted = scriptedBackend(script);
   const client = await MarmotClient.open({
-    backend: scriptedBackend(script).backend,
+    backend: scripted.backend,
     kv,
     cursors,
     signer: sign ?? signer(),
@@ -486,7 +530,7 @@ async function open(
     allowLoopback: true,
     ...(lookupRelays === undefined ? {} : { lookupRelays }),
   });
-  return { client, script, timer, network, cursors, kv, clock, subs };
+  return { client, script, timer, network, cursors, kv, clock, subs, hosts: scripted.hosts };
 }
 
 const macrotask = async (): Promise<void> =>
@@ -745,6 +789,98 @@ describe("MarmotClient", () => {
     await fixture.client.close();
   });
 
+  test("a poisoned backend emits exactly one terminal onError notice", async () => {
+    const script = freshScript();
+    script.errors.send_message = "poisoned";
+    const fixture = await open(script);
+    const errors: Array<{ kind: string; code: string | undefined }> = [];
+    fixture.client.onError((error) => {
+      errors.push({ kind: error.kind, code: error.code });
+    });
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- each poisoned call must settle before the next
+      await expect(
+        fixture.client.sendMessage(GROUP, { kind: 9, tags: [], content: `${attempt}` }),
+      ).rejects.toMatchObject({ kind: "engine", code: "poisoned" });
+    }
+    expect(errors).toStrictEqual([{ kind: "engine", code: "poisoned" }]);
+    await fixture.client.close();
+    await fixture.client.close();
+  });
+
+  test("pump work hitting poisoned first emits exactly one terminal notice", async () => {
+    const script = freshScript();
+    script.nextWake = 1000n;
+    const fixture = await open(script);
+    const errors: Array<{ kind: string; code: string | undefined }> = [];
+    fixture.client.onError((error) => {
+      errors.push({ kind: error.kind, code: error.code });
+    });
+    // The backend turns terminal after open; no host call — background pump work (the wake
+    // timer's tick) is the first path to hit the poisoned backend.
+    script.poisoned = true;
+    await settle(fixture.timer, 5000);
+    expect(errors).toStrictEqual([{ kind: "engine", code: "poisoned" }]);
+    // A later host call rejects poisoned without a second notice.
+    await expect(
+      fixture.client.sendMessage(GROUP, { kind: 9, tags: [], content: "late" }),
+    ).rejects.toMatchObject({ kind: "engine", code: "poisoned" });
+    expect(errors).toHaveLength(1);
+    await fixture.client.close();
+  });
+
+  test("an idle backend poison callback emits one notice and latches the terminal state", async () => {
+    const fixture = await open(freshScript());
+    const errors: Array<{ kind: string; code: string | undefined }> = [];
+    fixture.client.onError((error) => {
+      errors.push({ kind: error.kind, code: error.code });
+    });
+    // The backend poisons while the client is idle — no call in flight, no pump work. The host
+    // callback is the only path the notice can take (worker crash while idle).
+    const [host] = fixture.hosts;
+    expect(host?.poisoned).toBeDefined();
+    fixture.script.poisoned = true;
+    host?.poisoned?.({ kind: "poisoned" });
+    expect(errors).toStrictEqual([{ kind: "engine", code: "poisoned" }]);
+    // Every later call rejects with the same typed error; the notice is not repeated even as
+    // those rejections surface the poisoned kind through the response path.
+    await expect(
+      fixture.client.sendMessage(GROUP, { kind: 9, tags: [], content: "x" }),
+    ).rejects.toMatchObject({ kind: "engine", code: "poisoned" });
+    expect(errors).toHaveLength(1);
+    await fixture.client.close();
+    // close stays safe and idempotent on a poisoned client.
+    await fixture.client.close();
+  });
+
+  test("concurrent calls on a poisoned backend produce exactly one notice", async () => {
+    const script = freshScript();
+    script.errors.send_message = "poisoned";
+    const fixture = await open(script);
+    const errors: Array<{ kind: string; code: string | undefined }> = [];
+    fixture.client.onError((error) => {
+      errors.push({ kind: error.kind, code: error.code });
+    });
+    const sends = [0, 1, 2].map(async (attempt) =>
+      fixture.client.sendMessage(GROUP, { kind: 9, tags: [], content: `${attempt}` }),
+    );
+    const outcomes = await Promise.allSettled(sends);
+    for (const outcome of outcomes) {
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { kind: "engine", code: "poisoned" },
+      });
+    }
+    expect(errors).toStrictEqual([{ kind: "engine", code: "poisoned" }]);
+    await expect(
+      fixture.client.sendMessage(GROUP, { kind: 9, tags: [], content: "late" }),
+    ).rejects.toMatchObject({ kind: "engine", code: "poisoned" });
+    expect(errors).toHaveLength(1);
+    await fixture.client.close();
+    await fixture.client.close();
+  });
+
   test("a rejecting messages listener skips the ack and emits handler_failed", async () => {
     const script = freshScript();
     const msg = {
@@ -919,13 +1055,39 @@ describe("MarmotClient", () => {
       relays: [RELAY],
       invitees: [],
       admins: [],
-      components: [],
     });
     const calls = callsOf(fixture.script, "create_group");
     expect(calls).toHaveLength(1);
     const ownDevices = (calls[0] as { own_devices?: Array<{ keyPackage: { id: string } }> })
       .own_devices;
     expect(ownDevices?.map((invitee) => invitee.keyPackage.id)).toStrictEqual(["16".repeat(32)]);
+    await fixture.client.close();
+  });
+
+  test("encrypted media policy crosses createGroup and its typed setter", async () => {
+    const fixture = await open(freshScript());
+    const policy = {
+      allowedLocatorKinds: ["blossom-v1"],
+      endpoints: [{ locatorKind: "blossom-v1", baseUrl: "https://media.example" }],
+    };
+
+    await fixture.client.createGroup({
+      name: "media",
+      description: "",
+      relays: [RELAY],
+      invitees: [],
+      admins: [],
+      encryptedMedia: policy,
+    });
+    const creates = callsOf(fixture.script, "create_group");
+    expect(creates).toHaveLength(1);
+    expect(creates[0]).toMatchObject({ encryptedMedia: policy });
+
+    const outcome = await fixture.client.setEncryptedMediaPolicy(GROUP, policy);
+    expect(outcome).toStrictEqual({ type: "queued" });
+    expect(callsOf(fixture.script, "set_encrypted_media_policy")).toStrictEqual([
+      { type: "set_encrypted_media_policy", group: GROUP, policy },
+    ]);
     await fixture.client.close();
   });
 
@@ -2067,6 +2229,40 @@ describe("MarmotClient", () => {
     expect(inboxSubs).toHaveLength(2);
     expect(inboxSubs[1]?.filters[0]?.since).toBe(cursor - 10_001 - 172_800);
     expect(fixture.network.openSubscriptions("c")).toBe(1);
+    await fixture.client.close();
+  });
+
+  test("sendMedia resolves with the attachment references the backend serialized", async () => {
+    const fixture = await open(freshScript());
+    const locators = [{ kind: "blossom-v1", value: "https://blob.example/pic" }];
+    const sent = await fixture.client.sendMedia(
+      GROUP,
+      {
+        attachments: [
+          {
+            plaintext: Uint8Array.of(1),
+            mediaType: "image/png",
+            filename: "a.png",
+            dim: undefined,
+            thumbhash: undefined,
+          },
+        ],
+        caption: "hi",
+      },
+      async () => Promise.resolve(locators),
+    );
+    expect(sent.attachments).toStrictEqual([
+      {
+        locators,
+        ciphertextSha256: "ab".repeat(32),
+        plaintextSha256: "cd".repeat(32),
+        nonce: "01".repeat(12),
+        mediaType: "image/png",
+        filename: "0.png",
+        dim: undefined,
+        thumbhash: undefined,
+      },
+    ]);
     await fixture.client.close();
   });
 

@@ -726,6 +726,19 @@ pub struct SentMessage {
     pub message: UnsignedEvent,
 }
 
+/// What a media send produced, plus the exact attachment references the
+/// engine serialized into the message's `imeta` tags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMedia {
+    /// The send's outcome.
+    pub outcome: SendOutcome,
+    /// The host-rendered inner event (id, pubkey, `created_at`, kind, tags,
+    /// content).
+    pub message: UnsignedEvent,
+    /// The attachment references in `imeta` tag order.
+    pub attachments: Vec<MediaReference>,
+}
+
 /// What a send produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -2736,7 +2749,7 @@ impl Session {
         &mut self,
         group: &GroupId,
         message: MediaMessage,
-    ) -> Result<SentMessage, SessionError> {
+    ) -> Result<SentMedia, SessionError> {
         let group_id = engine_gid(group);
         let policy = self
             .media_policy(&group_id)?
@@ -2755,6 +2768,7 @@ impl Session {
             }
             tags.push(tag.clone());
         }
+        let mut references = Vec::with_capacity(message.attachments.len());
         for (pending, locators) in &message.attachments {
             if pending.pin != pin {
                 return Err(SessionError::InvalidInput("mixed attachment epochs"));
@@ -2765,19 +2779,18 @@ impl Session {
             for locator in locators {
                 check_locator(&policy, locator)?;
             }
-            tags.push(
-                MediaReference {
-                    locators: locators.clone(),
-                    ciphertext_sha256: pending.ciphertext_sha256,
-                    plaintext_sha256: pending.plaintext_sha256,
-                    nonce: pending.nonce,
-                    media_type: pending.media_type.clone(),
-                    filename: pending.filename.clone(),
-                    dim: pending.dim.clone(),
-                    thumbhash: pending.thumbhash.clone(),
-                }
-                .to_imeta(),
-            );
+            let reference = MediaReference {
+                locators: locators.clone(),
+                ciphertext_sha256: pending.ciphertext_sha256,
+                plaintext_sha256: pending.plaintext_sha256,
+                nonce: pending.nonce,
+                media_type: pending.media_type.clone(),
+                filename: pending.filename.clone(),
+                dim: pending.dim.clone(),
+                thumbhash: pending.thumbhash.clone(),
+            };
+            tags.push(reference.to_imeta());
+            references.push(reference);
         }
         let created_at = self.allocate_send_second(&group_id)?;
         let app_event = cgka_traits::app_event::MarmotAppEvent::new(
@@ -2836,9 +2849,10 @@ impl Session {
                 })
                 .map_err(SessionError::Storage)?;
         }
-        Ok(SentMessage {
+        Ok(SentMedia {
             outcome,
             message: unsigned,
+            attachments: references,
         })
     }
 

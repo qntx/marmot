@@ -25,10 +25,10 @@
 use std::net::IpAddr;
 
 use cgka_traits::app_components::{
-    BLOSSOM_LOCATOR_KIND_V1, ENCRYPTED_MEDIA_FORMAT_V2, EncryptedMediaPolicyV2,
-    GROUP_ENCRYPTED_MEDIA_V2_COMPONENT_ID, canonicalize_marmot_media_type,
-    decode_encrypted_media_policy_v2, encode_encrypted_media_policy_v2, is_loopback_host,
-    is_loopback_ip, is_public_ip, reject_non_public_ip,
+    ENCRYPTED_MEDIA_FORMAT_V2, EncryptedMediaPolicyV2, GROUP_ENCRYPTED_MEDIA_V2_COMPONENT_ID,
+    canonicalize_marmot_media_type, decode_encrypted_media_policy_v2,
+    encode_encrypted_media_policy_v2, is_loopback_host, is_loopback_ip, is_public_ip,
+    reject_non_public_ip,
 };
 use chacha20poly1305::ChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -37,6 +37,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use url::{Host, Url};
 use zeroize::Zeroizing;
+
+pub use cgka_traits::app_components::BLOSSOM_LOCATOR_KIND_V1;
 
 use crate::session::ComponentUpdate;
 use crate::session::DestinationPolicy;

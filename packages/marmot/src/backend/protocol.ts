@@ -1,5 +1,5 @@
 /**
- * TypeScript mirror of the mk-bridge JSON wire protocol (`PROTOCOL_VERSION` 12). Decoded
+ * TypeScript mirror of the mk-bridge JSON wire protocol (`PROTOCOL_VERSION` 13). Decoded
  * representation: `u64` fields arrive as decimal strings and decode to `bigint`; identifiers (event
  * ids, pubkeys, group ids, nostr group ids, signatures, outbound ids, hashes, nonces) decode to
  * validated lowercase hex `string`s; payload blobs (`key_package`, component `data`, attachment
@@ -17,7 +17,7 @@ import type { InputCategory } from "../core/errors.ts";
 export type Complete<T extends never> = T;
 
 /** Wire protocol version. Bumped on any breaking schema change. */
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 /** Maximum number of binary payloads one call may carry. */
 export const MAX_PAYLOADS = 8;
@@ -837,7 +837,7 @@ export type BridgeRequest =
       invitees: Invitee[];
       own_devices: Invitee[];
       admins: string[];
-      components: ComponentUpdate[];
+      encryptedMedia: EncryptedMediaPolicy | undefined;
     }
   | { type: "invite"; group: string; invitees: Invitee[] }
   | { type: "remove_members"; group: string; members: string[] }
@@ -864,6 +864,7 @@ export type BridgeRequest =
   | { type: "set_admin"; group: string; account: string; admin: boolean }
   | { type: "set_group_avatar"; group: string; avatar: GroupAvatar | undefined }
   | { type: "set_retention"; group: string; seconds: bigint }
+  | { type: "set_encrypted_media_policy"; group: string; policy: EncryptedMediaPolicy }
   | { type: "disband"; group: string }
   | { type: "enable_disbanding"; group: string }
   | { type: "forget_group"; group: string }
@@ -937,6 +938,7 @@ export const REQUEST_TYPES = [
   "send_media",
   "send_message",
   "set_admin",
+  "set_encrypted_media_policy",
   "set_group_avatar",
   "set_retention",
   "sign_out",
@@ -987,6 +989,13 @@ export type SentMessage = {
   message: SentEvent;
 };
 
+/** What a media send produced: the sender's inner event plus the exact references serialized. */
+export type SentMedia = {
+  outcome: SendOutcome;
+  message: SentEvent;
+  attachments: MediaReference[];
+};
+
 /** The typed result of a successful `call`, internally tagged by `type`. */
 export type OpResult =
   | { type: "ready"; account: string }
@@ -1007,6 +1016,7 @@ export type OpResult =
   | { type: "group_created"; group: GroupSnapshot }
   | { type: "send_outcome"; outcome: SendOutcome }
   | { type: "message_sent"; outcome: SendOutcome; message: SentEvent }
+  | { type: "media_sent"; outcome: SendOutcome; message: SentEvent; attachments: MediaReference[] }
   | { type: "sealed_attachment"; ciphertext: Uint8Array; ciphertextSha256: string; handle: number }
   | { type: "attachment"; plaintext: Uint8Array }
   | { type: "ingested"; reports: InputReport[] }
@@ -1029,6 +1039,7 @@ export const RESULT_TYPES = [
   "group_created",
   "send_outcome",
   "message_sent",
+  "media_sent",
   "sealed_attachment",
   "attachment",
   "ingested",

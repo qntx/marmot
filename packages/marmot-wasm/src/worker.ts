@@ -43,6 +43,16 @@ export function installMarmotWorker(
   const handles = new Map<number, BridgeHandle>();
   let backend: Backend | undefined;
   let queue: Promise<void> = Promise.resolve();
+  // The inner backend poisons once per lifetime and notifies every live worker-side host; the
+  // page needs the notice exactly once, before the poisoned replies of the calls that tripped it.
+  let poisonPosted = false;
+  const postPoisoned = (): void => {
+    if (poisonPosted) {
+      return;
+    }
+    poisonPosted = true;
+    post({ kind: "poisoned" });
+  };
 
   const reply = (seq: number, response: Uint8Array, payloads: Uint8Array[] = []): void => {
     // The JSON envelope is small and may be the shared poisoned singleton — copy it instead of
@@ -91,6 +101,7 @@ export function installMarmotWorker(
               batch.buffer as ArrayBuffer,
             ]);
           },
+          poisoned: postPoisoned,
         }),
       );
       return;

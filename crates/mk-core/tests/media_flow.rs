@@ -47,7 +47,7 @@ mod support;
 #[cfg(feature = "testing")]
 mod media_flow_tests {
     use super::support::*;
-    use mk_core::media::{EncryptedMediaPolicy, Locator, MediaError};
+    use mk_core::media::{EncryptedMediaPolicy, Locator, MediaError, parse_imeta};
     use mk_core::{
         AppMessage, AttachmentInput, CreateGroup, GroupId, Invitee, MediaMessage, SessionError,
         SessionEvent,
@@ -228,6 +228,56 @@ mod media_flow_tests {
                 .open_attachment(&group, &transport_id, reference, &tampered),
             Err(SessionError::Media(MediaError::CiphertextHashMismatch))
         ));
+    }
+
+    /// `send_media` returns the exact attachment references it serialized,
+    /// in `imeta` tag order — hosts never re-derive upload bookkeeping.
+    #[tokio::test]
+    async fn sent_media_attachments_are_the_serialized_references() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        let policy = EncryptedMediaPolicy::blossom(&["https://blossom.example/".to_owned()]);
+        let gid = group_with(
+            &mut a,
+            &relay,
+            &[],
+            vec![policy.to_component().expect("component")],
+        )
+        .await;
+
+        let first = a
+            .session
+            .seal_attachment(&gid, input(b"one"))
+            .expect("seal");
+        let second = a
+            .session
+            .seal_attachment(&gid, input(b"two"))
+            .expect("seal");
+        let sent = a
+            .session
+            .send_media(
+                &gid,
+                MediaMessage {
+                    caption: "two".to_owned(),
+                    attachments: vec![
+                        (first.pending, vec![locator("https://blossom.example/one")]),
+                        (second.pending, vec![locator("https://blossom.example/two")]),
+                    ],
+                    tags: Vec::new(),
+                },
+            )
+            .await
+            .expect("send_media");
+        let parsed: Vec<_> = sent
+            .message
+            .tags
+            .iter()
+            .filter(|tag| tag.first().map(String::as_str) == Some("imeta"))
+            .map(|tag| parse_imeta(tag).expect("serialized imeta parses"))
+            .collect();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(sent.attachments, parsed);
     }
 
     /// The sealed attachment's epoch pin gates the send: move the epoch,

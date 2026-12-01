@@ -45,8 +45,8 @@ use std::path::Path;
 
 use mk_core::DestinationPolicy;
 use mk_core::media::{
-    AttachmentRejection, BlobEndpoint, Destination, EncryptedMediaPolicy, Locator, MediaReference,
-    check_resolved_address, parse_imeta,
+    AttachmentRejection, BLOSSOM_LOCATOR_KIND_V1, BlobEndpoint, Destination, EncryptedMediaPolicy,
+    Locator, MediaReference, check_resolved_address, parse_imeta,
 };
 
 #[cfg(feature = "testing")]
@@ -443,6 +443,99 @@ mod destinations {
         assert!(check_resolved_address("127.0.0.1".parse().unwrap(), strict).is_err());
         assert!(check_resolved_address("127.0.0.1".parse().unwrap(), permissive).is_ok());
         assert!(check_resolved_address("192.168.1.1".parse().unwrap(), permissive).is_err());
+    }
+
+    /// Test-local composition of the same primitives the TypeScript host
+    /// helper exports: policy kind filtering, exact-string dedupe, endpoint
+    /// fallback construction and destination safety. The shared JSON vectors
+    /// pin ordering and filtering for both implementations.
+    fn vector_safe_url(raw: &str, allow_loopback: bool) -> bool {
+        if raw.len() > 512 || !raw.is_ascii() || raw.contains('#') {
+            return false;
+        }
+        let Ok(url) = url::Url::parse(raw) else {
+            return false;
+        };
+        if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+            return false;
+        }
+        let Some(destination) = classify_locator_url(raw) else {
+            return false;
+        };
+        match destination {
+            Destination::PublicAddress | Destination::DomainName => url.scheme() == "https",
+            Destination::Loopback => allow_loopback,
+            _ => false,
+        }
+    }
+
+    fn classify_locator_url(raw: &str) -> Option<Destination> {
+        Locator {
+            kind: "blossom-v1".to_owned(),
+            value: raw.to_owned(),
+        }
+        .destination()
+    }
+
+    #[test]
+    fn fetch_url_vectors_match_primitives() {
+        let vectors = load("encrypted-media/fetch-urls.json");
+        for case in vectors["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let allow_loopback = case["allow_loopback"].as_bool().unwrap();
+            let policy = if case["policy"].is_null() {
+                None
+            } else {
+                Some(EncryptedMediaPolicy {
+                    allowed_locator_kinds: case["policy"]["allowed_locator_kinds"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|kind| kind.as_str().unwrap().to_owned())
+                        .collect(),
+                    endpoints: case["policy"]["endpoints"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|endpoint| BlobEndpoint {
+                            locator_kind: endpoint["locator_kind"].as_str().unwrap().to_owned(),
+                            base_url: endpoint["base_url"].as_str().unwrap().to_owned(),
+                        })
+                        .collect(),
+                })
+            };
+            let hash = hex32(case["ciphertext_sha256"].as_str().unwrap());
+            let mut seen = std::collections::BTreeSet::new();
+            let mut out = Vec::new();
+            let mut push = |url: String| {
+                if !seen.contains(&url) && vector_safe_url(&url, allow_loopback) {
+                    seen.insert(url.clone());
+                    out.push(url);
+                }
+            };
+            if let Some(policy) = policy
+                .as_ref()
+                .filter(|policy| policy.allows_locator_kind(BLOSSOM_LOCATOR_KIND_V1))
+            {
+                for locator in case["locators"].as_array().unwrap() {
+                    if locator["kind"].as_str().unwrap() == BLOSSOM_LOCATOR_KIND_V1 {
+                        push(locator["value"].as_str().unwrap().to_owned());
+                    }
+                }
+                for endpoint in &policy.endpoints {
+                    if endpoint.locator_kind == BLOSSOM_LOCATOR_KIND_V1 {
+                        push(endpoint.fetch_url(&hash));
+                    }
+                }
+            }
+            let expected: Vec<String> = case["expect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|url| url.as_str().unwrap().to_owned())
+                .collect();
+            assert_eq!(out, expected, "{name}");
+        }
     }
 
     #[test]

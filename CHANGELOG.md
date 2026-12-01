@@ -11,6 +11,55 @@ npm trusted publishing (OIDC).
 
 ## [Unreleased]
 
+### Changed (BREAKING)
+
+- Bridge protocol 13 (was 12): the group encrypted-media policy crosses
+  the bridge typed. `create_group` loses its raw `components` field and
+  takes `encrypted_media` (a decoded `EncryptedMediaPolicy` of
+  `allowed_locator_kinds` and `endpoints`); the new
+  `set_encrypted_media_policy { group, policy }` request replaces the
+  policy through the same typed shape, and the bridge encodes and
+  validates the `0x800b` component bytes internally. Hosts must no
+  longer encode `0x800b` themselves. The bridge `update_app_components`
+  op and `Engine.updateAppComponents` stay for raw conformance use, but
+  `MarmotClient.updateAppComponents` and `createGroup({ components })`
+  are removed: use `encryptedMedia`, `setEncryptedMediaPolicy` and the
+  other typed setters instead. A host built for protocol 12 is refused
+  at open with a protocol-version mismatch.
+- `send_media` answers the new `media_sent` result — `message_sent`
+  plus the exact `MediaReference`s the engine serialized into the
+  message's `imeta` tags. `Engine.sendMedia` and
+  `MarmotClient.sendMedia` resolve a `SentMedia` carrying those
+  `attachments`, so hosts no longer re-parse their own `imeta` tags.
+- `workerBackend(worker)` now takes ownership of the dedicated worker:
+  the returned backend's `close()` terminates it (idempotently). Hosts
+  must close the client first and must not terminate the worker
+  themselves.
+
+### Added
+
+- `mediaFetchUrls(reference, policy, { allowLoopback })` in
+  `@qntx/marmot`: the pure fetch-candidate helper. `blossom-v1` is the
+  only supported locator kind and it must be allowed by the policy; no
+  policy (`undefined`) or a policy without `blossom-v1` means an empty
+  answer. Explicit `blossom-v1` locators come first in reference order,
+  followed by `blossom-v1` endpoint fallbacks constructed as the
+  endpoint base URL with trailing slashes stripped plus `/` plus the
+  lowercase ciphertext hash, in endpoint order. Exact duplicates keep
+  their first position and every candidate passes the `safeMediaUrl`
+  destination-safety gate. Ordering and filtering are pinned for
+  TypeScript and Rust alike by
+  `vectors/encrypted-media/fetch-urls.json`.
+- Once-only terminal poison notification: first-party backends (inline
+  wasm, worker, native) invoke the new optional `BridgeHost.poisoned`
+  callback once per backend lifetime when they poison, including while
+  idle; `Engine` dedupes it against poisoned call results and surfaces
+  it through `Engine.onPoisoned`. Whichever path observes poisoning
+  first, `MarmotClient` emits exactly one terminal `onError` notice of
+  kind `engine`, code `poisoned`; afterwards every client call rejects
+  with the same typed error, no path emits a second notice, and
+  `close()` stays safe and idempotent.
+
 ## [0.6.0] - 2026-11-30
 
 ### Changed (BREAKING)
