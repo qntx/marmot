@@ -331,7 +331,7 @@ fn signer_error(error: &SignerError) -> BridgeError {
     }
 }
 
-fn media_error(error: MediaError) -> BridgeError {
+pub(crate) fn media_error(error: MediaError) -> BridgeError {
     let reason = match error {
         MediaError::InvalidMediaType => "invalid_media_type",
         MediaError::InvalidFilename => "invalid_filename",

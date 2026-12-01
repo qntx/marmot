@@ -24,12 +24,12 @@ pub use request::{
     PublishInboxRelaysRequest, ReaddMemberRequest, RejoinOffersRequest, RemoveMembersRequest,
     ReportPublishRequest, ReportRequest, Request, SealAttachmentRequest, SelectKeyPackagesRequest,
     SelfUpdateRequest, SendIntentRequest, SendMediaRequest, SendMessageRequest, SetAdminRequest,
-    SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest, SignerReplyRequest,
-    SubmitProofRequest, UpdateAppComponentsRequest, UpdateGroupProfileRequest,
+    SetEncryptedMediaPolicyRequest, SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest,
+    SignerReplyRequest, SubmitProofRequest, UpdateAppComponentsRequest, UpdateGroupProfileRequest,
 };
 pub use result::{
     AttachmentData, AwaitingDurabilityResult, GroupCreatedResult, GroupResult, GroupsResult,
-    InboxRelaysResult, IngestedResult, KeyPackageStatusResult, KeyPackagesResult,
+    InboxRelaysResult, IngestedResult, KeyPackageStatusResult, KeyPackagesResult, MediaSentResult,
     MessageSentResult, OpResult, OutboundResult, PublishResolutionResult, ReaddResult, ReadyResult,
     RejoinOffersResult, SealedAttachmentResult, SendOutcomeResult, SignOutResult, TickedResult,
 };
@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{BridgeError, invalid_reason};
 
 /// Wire protocol version. Bumped on any breaking schema change.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Maximum accepted request/config byte length.
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
@@ -89,6 +89,7 @@ pub const REQUEST_TYPES: &[&str] = &[
     "send_media",
     "send_message",
     "set_admin",
+    "set_encrypted_media_policy",
     "set_group_avatar",
     "set_retention",
     "sign_out",

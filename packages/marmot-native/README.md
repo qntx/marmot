@@ -41,8 +41,10 @@ through the runtime's FIFO `CallInvoker` queue — so `kv.commit` sees batches i
 sequence order and always before the producing call's promise resolves.
 
 Any native-side rejection poisons the whole backend (mirroring
-`@qntx/marmot-wasm`): later `open`/`call`/`drain` resolve the encoded
-`poisoned` envelope; `close` still resolves.
+`@qntx/marmot-wasm`): the optional `BridgeHost.poisoned` callback fires
+once per backend lifetime for every live session, later
+`open`/`call`/`drain` resolve the encoded `poisoned` envelope, and `close`
+still resolves. Closing a session removes it from the live set.
 
 ## Artifacts
 

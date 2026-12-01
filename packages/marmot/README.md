@@ -118,6 +118,91 @@ wasn't me" makes White Noise warn that the account's key may be
 compromised. The protocol cannot fix this (a draft device-group
 limitation).
 
+## Groups and encrypted media
+
+`createGroup` installs a group's initial encrypted-media policy as typed
+data — never raw component bytes:
+
+```ts
+const policy = {
+  allowedLocatorKinds: ["blossom-v1"],
+  endpoints: [{ locatorKind: "blossom-v1", baseUrl: "https://media.example" }],
+};
+
+const group = await client.createGroup({
+  name: "photos",
+  description: "",
+  relays: ["wss://relay.example"],
+  encryptedMedia: policy,
+});
+```
+
+An admin replaces the policy with
+`client.setEncryptedMediaPolicy(group.id, policy)`. The bridge validates
+and encodes the `0x800b` component; endpoint base URLs must be normalized
+`http`/`https` URLs without credentials, query or fragment, every endpoint
+kind must be allowed, and the policy must allow at least one locator kind.
+
+`client.sendMedia(group.id, media, upload)` seals every attachment inside
+the serialized engine queue, runs `upload` outside it, then sends the
+returned locators back inside it. It resolves a `SentMedia`:
+
+```ts
+const sent = await client.sendMedia(
+  group.id,
+  {
+    caption: "a pic",
+    attachments: [
+      {
+        plaintext: bytes,
+        mediaType: "image/png",
+        filename: "pic.png",
+      },
+    ],
+  },
+  async (blob) => [{ kind: "blossom-v1", value: await uploadBlob(blob) }],
+);
+
+sent.outcome; // what the send produced
+sent.message; // the sender's inner event
+sent.attachments; // the exact MediaReference[] serialized as imeta tags
+```
+
+`attachments` is ordered with the message's `imeta` tags; hosts use those
+references for rendering, fetch and `openAttachment` instead of
+re-deriving them. Plaintext buffers handed to `sendMedia` — and ciphertext
+buffers handed to `openAttachment` — may be transferred by a backend and
+must not be reused. An upload failure discards the sealed handles and
+rejects `upload_failed`.
+
+`mediaFetchUrls(reference, policy, { allowLoopback })` is the pure helper
+for choosing fetch candidates. `blossom-v1` is the only locator kind this
+client supports and it must also be allowed by the group's current policy:
+`undefined` policy (a group without `0x800b`) or a policy without
+`blossom-v1` returns an empty list. Explicit `blossom-v1` locators come
+first in reference order, then fallback URLs for each `blossom-v1` endpoint
+in endpoint order — the base URL with all trailing slashes stripped, `/`,
+then the lowercase ciphertext hash. Exact duplicates keep their first
+position, and malformed or unsafe destinations fail the same
+`safeMediaUrl` gate as every peer-supplied media URL (`allowLoopback`
+admits loopback only).
+
+The raw component surface is intentionally not on `MarmotClient`:
+`updateAppComponents` and `createGroup({ components })` are removed. Use
+`encryptedMedia` and `setEncryptedMediaPolicy` plus the typed profile,
+avatar, retention, admin and lifecycle setters. The lower-level
+`Engine.updateAppComponents` remains only for conformance tests that must
+move raw component bytes.
+
+## Terminal backend poisoning
+
+A bridge backend is terminal once it poisons. The first observation —
+a host callback while idle, a background pump pass, or a client call —
+emits exactly one `onError` notice: a `MarmotError` of kind `engine`,
+code `poisoned`. Later client calls reject with that same typed error and
+do not emit another notice. `close()` remains safe and idempotent after
+poisoning; discard the backend and reopen from durable rows to continue.
+
 ## License
 
 Licensed under either of Apache-2.0 or MIT, at your option.

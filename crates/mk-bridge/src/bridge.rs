@@ -13,7 +13,9 @@ use mk_core::{CommitSeq, KvBatch, Opened, PendingProof, Session, SessionError};
 use serde_json::Value;
 
 use crate::clock::CellClock;
-use crate::error::{BridgeError, invalid_reason, open_error, proof_error, session_error};
+use crate::error::{
+    BridgeError, invalid_reason, media_error, open_error, proof_error, session_error,
+};
 use crate::host::{Host, QueueHost, lock};
 use crate::protocol::{
     AcknowledgeMessagesRequest, AttachmentData, AuditKeyPackageSlotRequest,
@@ -22,16 +24,16 @@ use crate::protocol::{
     DismissReportsRequest, DrainResponse, EnableDisbandingRequest, EnsureKeyPackageRequest,
     ForgetGroupRequest, GroupCreatedResult, GroupResult, GroupsResult, HistoryFetchedRequest,
     InboxRelaysResult, IngestRequest, IngestedResult, InviteRequest, KeyPackagesResult,
-    LeaveRequest, MAX_PAYLOAD_BYTES, MAX_REQUEST_BYTES, MediaAttachmentRef, MessageSentResult,
-    OpResult, OpenAttachmentRequest, OpenResponse, OutboundResult, PROTOCOL_VERSION, Payload,
-    PublishInboxRelaysRequest, PublishResolutionResult, REQUEST_TYPES, ReaddMemberRequest,
-    ReaddResult, ReadyResult, RejoinOffersRequest, RejoinOffersResult, RemoveMembersRequest,
-    ReportPublishRequest, ReportRequest, Request, Response, SealAttachmentRequest,
-    SealedAttachmentResult, SelectKeyPackagesRequest, SelfUpdateRequest, SendIntentRequest,
-    SendMediaRequest, SendMessageRequest, SendOutcomeResult, SetAdminRequest,
-    SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest, SignerReply, SignerRequest,
-    SignerResult, TickedResult, UpdateAppComponentsRequest, UpdateGroupProfileRequest, decode,
-    encode, invalid, reason_label,
+    LeaveRequest, MAX_PAYLOAD_BYTES, MAX_REQUEST_BYTES, MediaAttachmentRef, MediaSentResult,
+    MessageSentResult, OpResult, OpenAttachmentRequest, OpenResponse, OutboundResult,
+    PROTOCOL_VERSION, Payload, PublishInboxRelaysRequest, PublishResolutionResult, REQUEST_TYPES,
+    ReaddMemberRequest, ReaddResult, ReadyResult, RejoinOffersRequest, RejoinOffersResult,
+    RemoveMembersRequest, ReportPublishRequest, ReportRequest, Request, Response,
+    SealAttachmentRequest, SealedAttachmentResult, SelectKeyPackagesRequest, SelfUpdateRequest,
+    SendIntentRequest, SendMediaRequest, SendMessageRequest, SendOutcomeResult, SetAdminRequest,
+    SetEncryptedMediaPolicyRequest, SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest,
+    SignerReply, SignerRequest, SignerResult, TickedResult, UpdateAppComponentsRequest,
+    UpdateGroupProfileRequest, decode, encode, invalid, reason_label,
 };
 use crate::rows::decode_rows;
 use crate::signer::{QueueSigner, SignerState};
@@ -402,7 +404,10 @@ impl<H: Host> Bridge<H> {
             Request::PublishInboxRelays(args) => {
                 self.run(op_publish_inbox_relays(args), Vec::new())
             }
-            Request::CreateGroup(args) => self.run(op_create_group_args(args), Vec::new()),
+            Request::CreateGroup(args) => match op_create_group_args(args) {
+                Ok(op) => self.run(op, Vec::new()),
+                Err(error) => Self::error_response(error),
+            },
             Request::Invite(args) => self.run(op_invite(args), Vec::new()),
             Request::RemoveMembers(args) => self.run(op_remove_members(args), Vec::new()),
             Request::Leave(args) => self.run(op_leave(args), Vec::new()),
@@ -421,6 +426,10 @@ impl<H: Host> Bridge<H> {
             Request::SetAdmin(args) => self.run(op_set_admin(args), Vec::new()),
             Request::SetGroupAvatar(args) => self.run(op_set_group_avatar(args), Vec::new()),
             Request::SetRetention(args) => self.run(op_set_retention(args), Vec::new()),
+            Request::SetEncryptedMediaPolicy(args) => match op_set_encrypted_media_policy(args) {
+                Ok(op) => self.run(op, Vec::new()),
+                Err(error) => Self::error_response(error),
+            },
             Request::Disband(args) => self.run(op_disband(args), Vec::new()),
             Request::EnableDisbanding(args) => self.run(op_enable_disbanding(args), Vec::new()),
             Request::ForgetGroup(args) => self.forget_group(args),
@@ -605,7 +614,7 @@ impl<H: Host> Bridge<H> {
         };
         let group = core::GroupId(args.group);
         self.run(
-            op_sent(move |session| {
+            op_media_sent(move |session| {
                 Box::pin(async move { session.send_media(&group, message).await })
             }),
             handles,
@@ -1207,6 +1216,32 @@ fn op_sent(
     }
 }
 
+/// Wrap the `SentMedia`-returning media send as an operation future,
+/// answering `media_sent` with the references the engine serialized.
+fn op_media_sent(
+    call: impl for<'a> FnOnce(
+        &'a mut Session,
+    ) -> Pin<
+        Box<dyn Future<Output = Result<core::SentMedia, SessionError>> + 'a>,
+    > + 'static,
+) -> impl FnOnce(Box<Session>) -> OpFuture {
+    move |mut session| {
+        Box::pin(async move {
+            let sent = call(&mut session).await;
+            (
+                session,
+                sent.map(|sent| {
+                    OpResult::MediaSent(MediaSentResult {
+                        outcome: sent.outcome.into(),
+                        message: sent.message.into(),
+                        attachments: sent.attachments.into_iter().map(Into::into).collect(),
+                    })
+                }),
+            )
+        })
+    }
+}
+
 /// Whether a reply's result kind fits the pending operation's kind.
 const fn reply_fits(op: &crate::protocol::SignerOp, result: &SignerResult) -> bool {
     match result {
@@ -1361,8 +1396,27 @@ fn reply_error(
     if fits { None } else { Some(invalid("value")) }
 }
 
+/// Encode a wire encrypted-media policy as its `0x800b` component. The
+/// spec codec in `mk-core` is the only encoder; malformed policies fail
+/// before they reach the session.
+fn encrypted_media_component(
+    policy: crate::protocol::EncryptedMediaPolicy,
+) -> Result<core::ComponentUpdate, BridgeError> {
+    core::media::EncryptedMediaPolicy::from(policy)
+        .to_component()
+        .map_err(media_error)
+}
+
 /// `create_group` argument conversion.
-fn op_create_group_args(args: CreateGroupRequest) -> impl FnOnce(Box<Session>) -> OpFuture {
+fn op_create_group_args(
+    args: CreateGroupRequest,
+) -> Result<impl FnOnce(Box<Session>) -> OpFuture, BridgeError> {
+    let components = args
+        .encrypted_media
+        .map(encrypted_media_component)
+        .transpose()?
+        .into_iter()
+        .collect();
     let req = core::CreateGroup {
         name: args.name,
         description: args.description,
@@ -1374,13 +1428,21 @@ fn op_create_group_args(args: CreateGroupRequest) -> impl FnOnce(Box<Session>) -
             .map(core::Invitee::from)
             .collect(),
         admins: args.admins.iter().map(|id| core::AccountId(*id)).collect(),
-        components: args
-            .components
-            .into_iter()
-            .map(core::ComponentUpdate::from)
-            .collect(),
+        components,
     };
-    move |session| op_create_group(session, req)
+    Ok(move |session| op_create_group(session, req))
+}
+
+/// `set_encrypted_media_policy` as an app-component update encoded by the
+/// spec codec.
+fn op_set_encrypted_media_policy(
+    args: SetEncryptedMediaPolicyRequest,
+) -> Result<impl FnOnce(Box<Session>) -> OpFuture, BridgeError> {
+    let component = encrypted_media_component(args.policy)?;
+    let group = core::GroupId(args.group);
+    Ok(op_send(move |session| {
+        Box::pin(async move { session.update_app_components(&group, vec![component]).await })
+    }))
 }
 
 #[cfg(test)]

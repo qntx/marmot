@@ -199,14 +199,22 @@ describe("bindMarmotNative", () => {
   test("a native rejection poisons the backend: every later call resolves poisoned", async () => {
     const { native } = fakeNative({ call: () => new Error("engine dead") });
     const backend = bindMarmotNative(native);
-    const { host } = fakeHost(Uint8Array.of(0));
-    const first = backend.create(host);
-    const second = backend.create(host);
+    const notices: string[] = [];
+    const noticing = (tag: string): BridgeHost => ({
+      ...fakeHost(Uint8Array.of(0)).host,
+      poisoned: (error) => {
+        notices.push(`${tag}:${error.kind}`);
+      },
+    });
+    const first = backend.create(noticing("first"));
+    const second = backend.create(noticing("second"));
     await expect(first.call(Uint8Array.of(1), [])).resolves.toStrictEqual({
       response: POISONED,
       payloads: [],
     });
+    expect(notices).toStrictEqual(["first:poisoned", "second:poisoned"]);
     await expect(first.open(Uint8Array.of(1))).resolves.toStrictEqual(POISONED);
+    expect(notices).toHaveLength(2);
     await expect(first.drain()).resolves.toStrictEqual(POISONED);
     await expect(second.call(Uint8Array.of(1), [])).resolves.toStrictEqual({
       response: POISONED,

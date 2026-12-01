@@ -1713,7 +1713,8 @@ export function decodeRequest(value: unknown, path: string, reader: PayloadReade
     "invitees",
     "own_devices",
     "admins",
-    "components",
+    "encrypted_media",
+    "policy",
     "group",
     "members",
     "updates",
@@ -1784,7 +1785,12 @@ export function decodeRequest(value: unknown, path: string, reader: PayloadReade
         invitees: arr(field(o, "invitees", path), `${path}.invitees`, decodeInvitee),
         own_devices: arr(field(o, "own_devices", path), `${path}.own_devices`, decodeInvitee),
         admins: arr(field(o, "admins", path), `${path}.admins`, (item, p) => hex32(item, p)),
-        components: arr(field(o, "components", path), `${path}.components`, decodeComponentUpdate),
+        encryptedMedia: (() => {
+          const media = field(o, "encrypted_media", path);
+          return media === null || media === undefined
+            ? undefined
+            : decodeMediaPolicy(media, `${path}.encrypted_media`);
+        })(),
       };
     case "invite":
       return {
@@ -1883,6 +1889,12 @@ export function decodeRequest(value: unknown, path: string, reader: PayloadReade
         type,
         group: group(path),
         seconds: u64(field(o, "seconds", path), `${path}.seconds`),
+      };
+    case "set_encrypted_media_policy":
+      return {
+        type,
+        group: group(path),
+        policy: decodeMediaPolicy(field(o, "policy", path), `${path}.policy`),
       };
     case "disband":
     case "enable_disbanding":
@@ -1986,7 +1998,8 @@ export function encodeRequest(request: BridgeRequest, writer: PayloadWriter): Js
       invitees: request.invitees.map(encodeInvitee),
       own_devices: request.own_devices.map(encodeInvitee),
       admins: request.admins,
-      components: request.components.map(encodeComponentUpdate),
+      encrypted_media:
+        request.encryptedMedia === undefined ? null : encodeMediaPolicy(request.encryptedMedia),
     }),
     invite: (request) => ({
       type: "invite",
@@ -2051,6 +2064,11 @@ export function encodeRequest(request: BridgeRequest, writer: PayloadWriter): Js
       type: "set_retention",
       group: request.group,
       seconds: request.seconds.toString(),
+    }),
+    set_encrypted_media_policy: (request) => ({
+      type: "set_encrypted_media_policy",
+      group: request.group,
+      policy: encodeMediaPolicy(request.policy),
     }),
     disband: (request) => ({ type: request.type, group: request.group }),
     enable_disbanding: (request) => ({ type: request.type, group: request.group }),
@@ -2133,6 +2151,7 @@ export function decodeOpResult(value: unknown, path: string, reader: PayloadRead
     "reports",
     "next_wake_ms",
     "message",
+    "attachments",
     "events",
     "offers",
   ]);
@@ -2198,6 +2217,17 @@ export function decodeOpResult(value: unknown, path: string, reader: PayloadRead
         type,
         outcome: decodeSendOutcome(field(o, "outcome", path), `${path}.outcome`),
         message: decodeSentEvent(field(o, "message", path), `${path}.message`),
+      };
+    case "media_sent":
+      return {
+        type,
+        outcome: decodeSendOutcome(field(o, "outcome", path), `${path}.outcome`),
+        message: decodeSentEvent(field(o, "message", path), `${path}.message`),
+        attachments: arr(
+          field(o, "attachments", path),
+          `${path}.attachments`,
+          decodeMediaReference,
+        ),
       };
     case "sealed_attachment":
       return {
@@ -2298,6 +2328,12 @@ export function encodeOpResult(result: OpResult, writer: PayloadWriter): Json {
       type: "message_sent",
       outcome: encodeSendOutcome(result.outcome),
       message: encodeSentEvent(result.message),
+    }),
+    media_sent: (result) => ({
+      type: "media_sent",
+      outcome: encodeSendOutcome(result.outcome),
+      message: encodeSentEvent(result.message),
+      attachments: result.attachments.map(encodeMediaReference),
     }),
     sealed_attachment: (result) => ({
       type: "sealed_attachment",

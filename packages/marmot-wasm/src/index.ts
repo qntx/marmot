@@ -34,6 +34,16 @@ export type BridgeClass = new (
  */
 export function createBackend(Bridge: BridgeClass): Backend {
   let poisoned = false;
+  const hosts = new Set<BridgeHost>();
+  const poison = (): void => {
+    if (poisoned) {
+      return;
+    }
+    poisoned = true;
+    for (const host of hosts) {
+      host.poisoned?.({ kind: "poisoned" });
+    }
+  };
   const guard = (body: () => Uint8Array): Uint8Array => {
     if (poisoned) {
       return POISONED;
@@ -41,7 +51,7 @@ export function createBackend(Bridge: BridgeClass): Backend {
     try {
       return body();
     } catch {
-      poisoned = true;
+      poison();
       return POISONED;
     }
   };
@@ -52,13 +62,14 @@ export function createBackend(Bridge: BridgeClass): Backend {
     try {
       return body();
     } catch {
-      poisoned = true;
+      poison();
       return [];
     }
   };
   return {
     name: "marmot-wasm",
     create: (host: BridgeHost): BridgeHandle => {
+      hosts.add(host);
       let snapshot: Uint8Array | undefined = host.load();
       const inner = new Bridge(
         () => {
@@ -83,7 +94,7 @@ export function createBackend(Bridge: BridgeClass): Backend {
           const out = guardArray(() => inner.call(request, payloads));
           const [response, ...rest] = out;
           if (response === undefined) {
-            poisoned = true;
+            poison();
             return { response: POISONED, payloads: [] };
           }
           return { response, payloads: rest };
@@ -94,13 +105,14 @@ export function createBackend(Bridge: BridgeClass): Backend {
         },
         close: async () => {
           await Promise.resolve();
+          hosts.delete(host);
           if (poisoned) {
             return;
           }
           try {
             inner.close();
           } catch {
-            poisoned = true;
+            poison();
           }
         },
       };
@@ -153,18 +165,25 @@ export type WorkerBackendSource = string | URL | ArrayBufferView | ArrayBuffer |
 /** The structural slice of a dedicated module `Worker` the backend drives (platform-neutral). */
 export type WorkerLike = {
   postMessage: (message: unknown, transfer?: ArrayBuffer[]) => void;
+  terminate: () => void;
   addEventListener: (
     type: "message" | "error" | "messageerror",
     listener: (event: never) => void,
   ) => void;
 };
 
+/** A worker `Backend`; `close` terminates the dedicated worker whose ownership it took. */
+export type WorkerBackend = Backend & {
+  /** Terminate the worker. Idempotent; close the client (and therefore its bridge handle) first. */
+  close: () => Promise<void>;
+};
+
 /**
  * A `Backend` whose bridges live in a dedicated module Worker running `@qntx/marmot-wasm/worker`.
  * The host constructs the Worker (bundlers must see `new Worker(new URL(...), { type: "module" })`
- * at the call site) and owns `terminate()`. Resolves once the worker reports ready with a matching
- * protocol revision; rejects when init fails or the worker speaks another protocol (a stale cached
- * worker script).
+ * at the call site); ownership passes to the returned backend, whose `close()` terminates it.
+ * Resolves once the worker reports ready with a matching protocol revision; rejects when init fails
+ * or the worker speaks another protocol (a stale cached worker script).
  *
  * Request payloads and the `host.load()` rows are transferred — the caller's buffers detach.
  * Commits arrive before the reply of the call that produced them, so `host.commit` runs in order
@@ -175,23 +194,29 @@ export type WorkerLike = {
 export async function workerBackend(
   worker: WorkerLike,
   options?: { source?: WorkerBackendSource },
-): Promise<Backend> {
+): Promise<WorkerBackend> {
   type Event = WorkerEvent;
   const pending = new Map<
     number,
     { resolve: (value: { response: Uint8Array; payloads: Uint8Array[] }) => void }
   >();
-  const commits = new Map<number, (batch: Uint8Array) => void>();
+  const sessions = new Map<number, BridgeHost>();
   let nextSeq = 0;
   let nextId = 0;
   let poisoned = false;
+  let terminated = false;
 
   /** Settle every in-flight request with the poisoned envelope; later calls short-circuit. */
-  const poison = (): void => {
+  const poison = (notify = true): void => {
     if (poisoned) {
       return;
     }
     poisoned = true;
+    if (notify) {
+      for (const host of sessions.values()) {
+        host.poisoned?.({ kind: "poisoned" });
+      }
+    }
     const entries = [...pending.values()];
     pending.clear();
     for (const entry of entries) {
@@ -229,11 +254,15 @@ export async function workerBackend(
         poison();
         return;
 
+      case "poisoned":
+        poison();
+        return;
+
       case "commit":
         if (poisoned) {
           return;
         }
-        commits.get(data.id)?.(data.batch);
+        sessions.get(data.id)?.commit(data.batch);
         return;
 
       case "reply": {
@@ -291,7 +320,7 @@ export async function workerBackend(
     create: (host: BridgeHost): BridgeHandle => {
       const id = nextId;
       nextId += 1;
-      commits.set(id, host.commit);
+      sessions.set(id, host);
       const loaded = host.load();
       const rows =
         loaded.byteOffset === 0 && loaded.byteLength === loaded.buffer.byteLength
@@ -315,11 +344,11 @@ export async function workerBackend(
         },
         close: async () => {
           if (poisoned) {
-            commits.delete(id);
+            sessions.delete(id);
             return;
           }
           await rpc({ op: "close", id });
-          commits.delete(id);
+          sessions.delete(id);
         },
         call: async (request, payloads) => {
           if (poisoned) {
@@ -329,6 +358,17 @@ export async function workerBackend(
           return rpc({ op: "call", id, request, payloads: owned }, owned);
         },
       };
+    },
+    close: async () => {
+      await Promise.resolve();
+      if (terminated) {
+        return;
+      }
+      terminated = true;
+      // Deliberate shutdown is not a poisoning notice, but in-flight calls still settle with the
+      // terminal envelope instead of hanging while the worker disappears.
+      poison(false);
+      worker.terminate();
     },
   };
 }

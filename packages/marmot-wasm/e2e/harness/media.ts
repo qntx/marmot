@@ -20,29 +20,6 @@ import type { MediaBenchOptions, MediaBenchSample, MediaHarness } from "../types
 
 const RELAY = "wss://relay.example";
 const BLOB = "https://blob.example/";
-const MEDIA_V2 = 0x80_0b;
-
-/** One QUIC-varint length-prefixed vector; every policy part here is under 64 bytes. */
-function vector(bytes: Uint8Array): number[] {
-  if (bytes.length >= 64) {
-    throw new Error("policy part too long for a one-byte varint");
-  }
-  return [bytes.length, ...bytes];
-}
-
-/** `encrypted-media-v2` policy bytes for a `blossom-v1`-only group over `BLOB`. */
-function mediaPolicy(): Uint8Array {
-  const text = new TextEncoder();
-  const kind = text.encode("blossom-v1");
-  const allowed = vector(kind);
-  const endpoints = [...vector(kind), ...vector(text.encode(BLOB))];
-  return new Uint8Array([
-    ...vector(text.encode("encrypted-media-v2")),
-    ...vector(new Uint8Array(allowed)),
-    ...vector(new Uint8Array(endpoints)),
-  ]);
-}
-
 function randomBytes(size: number): Uint8Array {
   const out = new Uint8Array(size);
   for (let offset = 0; offset < size; offset += 65_536) {
@@ -184,7 +161,10 @@ const api: MediaHarness = {
       description: "",
       relays: [RELAY],
       invitees: [{ keyPackage: network.keyPackageOf(receiverSigner.pubkey), inboxRelays: [RELAY] }],
-      components: [{ componentId: MEDIA_V2, data: mediaPolicy() }],
+      encryptedMedia: {
+        allowedLocatorKinds: ["blossom-v1"],
+        endpoints: [{ locatorKind: "blossom-v1", baseUrl: BLOB }],
+      },
     });
     await publishAll(sender, port);
     await receiver.ingest(network.welcomesFor(receiverSigner.pubkey));

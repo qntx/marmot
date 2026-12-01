@@ -230,6 +230,7 @@ export class Pump {
   private wrapBudgetLeft = 0;
   private reconcileTimer: (() => void) | undefined;
   private reconcileFlag = false;
+  private poisonedNotified = false;
   private saveScheduled = false;
   private closed = false;
   private closePromise: Promise<void> | undefined;
@@ -302,9 +303,17 @@ export class Pump {
     const prior = this.queue;
     const run = (async () => {
       await prior;
-      const result = await job();
-      await this.afterOp(take);
-      return result;
+      try {
+        const result = await job();
+        await this.afterOp(take);
+        return result;
+      } catch (error) {
+        const typed = toMarmotError(error);
+        if (typed.kind === "engine" && typed.code === "poisoned") {
+          this.emitPoisoned(typed);
+        }
+        throw error;
+      }
     })();
     this.queue = (async () => {
       try {
@@ -433,7 +442,7 @@ export class Pump {
         this.track(this.publishOutbox());
       }
     } catch (error) {
-      this.emitError(toMarmotError(error));
+      this.reportError(toMarmotError(error));
     }
   }
 
@@ -450,7 +459,7 @@ export class Pump {
           this.scheduleWake(next === undefined ? undefined : Number(next));
         }
       } catch (error) {
-        this.emitError(toMarmotError(error));
+        this.reportError(toMarmotError(error));
       }
     })();
   }
@@ -474,7 +483,7 @@ export class Pump {
       try {
         await work;
       } catch (error) {
-        this.emitError(toMarmotError(error));
+        this.reportError(toMarmotError(error));
       }
     })();
     void (async () => {
@@ -622,7 +631,7 @@ export class Pump {
       try {
         next = await this.run(async () => this.engine.tick());
       } catch (error) {
-        this.emitError(toMarmotError(error));
+        this.reportError(toMarmotError(error));
         return;
       }
       if (this.closed) {
@@ -791,7 +800,7 @@ export class Pump {
       try {
         await work;
       } catch (error) {
-        this.emitError(toMarmotError(error));
+        this.reportError(toMarmotError(error));
         return;
       } finally {
         this.pendingInbound -= batch.length;
@@ -1025,7 +1034,7 @@ export class Pump {
       try {
         await this.cursorStore.save(encodeClientState(this.state));
       } catch (error) {
-        this.emitError(toMarmotError(error));
+        this.reportError(toMarmotError(error));
       }
     })();
   }
@@ -1102,7 +1111,7 @@ export class Pump {
       try {
         await this.run(async () => this.engine.acknowledgeMessages(ids), false);
       } catch (error) {
-        this.emitError(toMarmotError(error));
+        this.reportError(toMarmotError(error));
       }
     })();
   }
@@ -1204,7 +1213,7 @@ export class Pump {
             await prior;
             this.applyBacklog(sub);
           } catch (error) {
-            this.emitError(toMarmotError(error));
+            this.reportError(toMarmotError(error));
           }
         })();
         this.onEose(sub);
@@ -1256,7 +1265,7 @@ export class Pump {
             await this.engine.historyFetched(group);
           }, false);
         } catch (error) {
-          this.emitError(toMarmotError(error));
+          this.reportError(toMarmotError(error));
         }
       })();
     }
@@ -1310,7 +1319,7 @@ export class Pump {
             await Promise.resolve();
           }, false);
         } catch (error) {
-          this.emitError(toMarmotError(error));
+          this.reportError(toMarmotError(error));
         }
       })();
     });
@@ -1378,6 +1387,27 @@ export class Pump {
         this.emitError(new MarmotError("handler_failed"));
       }
     }
+  }
+
+  /**
+   * Emit a background-work error; a terminal poisoned engine error takes the once-only latch
+   * instead, so no path can emit a second poisoned notice after the first.
+   */
+  reportError(error: MarmotError): void {
+    if (error.kind === "engine" && error.code === "poisoned") {
+      this.emitPoisoned(error);
+      return;
+    }
+    this.emitError(error);
+  }
+
+  /** The terminal backend-poisoned notice: exactly once per pump lifetime. */
+  emitPoisoned(error: MarmotError): void {
+    if (this.poisonedNotified) {
+      return;
+    }
+    this.poisonedNotified = true;
+    this.emitError(error);
   }
 
   emitError(error: MarmotError): void {

@@ -27,6 +27,16 @@ function asArrayBuffer(view: Uint8Array): ArrayBuffer {
  */
 export function bindMarmotNative(native: MarmotNative): Backend {
   let poisoned = false;
+  const hosts = new Set<BridgeHost>();
+  const poison = (): void => {
+    if (poisoned) {
+      return;
+    }
+    poisoned = true;
+    for (const host of hosts) {
+      host.poisoned?.({ kind: "poisoned" });
+    }
+  };
   const guard = async (run: () => Promise<ArrayBuffer>): Promise<Uint8Array> => {
     if (poisoned) {
       return POISONED;
@@ -34,13 +44,14 @@ export function bindMarmotNative(native: MarmotNative): Backend {
     try {
       return new Uint8Array(await run());
     } catch {
-      poisoned = true;
+      poison();
       return POISONED;
     }
   };
   return {
     name: "marmot-native",
     create: (host: BridgeHost): BridgeHandle => {
+      hosts.add(host);
       const bridge = native.create(asArrayBuffer(host.load()), (batch) => {
         host.commit(new Uint8Array(batch));
       });
@@ -57,19 +68,20 @@ export function bindMarmotNative(native: MarmotNative): Backend {
               payloads: reply.payloads.map((buffer) => new Uint8Array(buffer)),
             };
           } catch {
-            poisoned = true;
+            poison();
             return { response: POISONED, payloads: [] };
           }
         },
         drain: async () => guard(async () => bridge.drain()),
         close: async () => {
+          hosts.delete(host);
           if (poisoned) {
             return;
           }
           try {
             await bridge.close();
           } catch {
-            poisoned = true;
+            poison();
           }
         },
       };

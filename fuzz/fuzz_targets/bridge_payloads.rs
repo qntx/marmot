@@ -123,7 +123,7 @@ struct Shared {
 unsafe impl Send for Shared {}
 
 async fn open_shared() -> Shared {
-    use mk_bridge::protocol::{ComponentUpdate, CreateGroupRequest};
+    use mk_bridge::protocol::CreateGroupRequest;
     let signer = LocalSigner::from_secret([0x42; 32]).expect("fixed secret");
     let mut bridge = Bridge::new(MemHost);
     let config = serde_json::to_vec(&Config {
@@ -155,9 +155,8 @@ async fn open_shared() -> Shared {
         )
         .await;
     }
-    let policy =
-        mk_core::media::EncryptedMediaPolicy::blossom(&["https://blob.example/".to_owned()]);
-    let update = policy.to_component().expect("component encodes");
+    let policy: mk_bridge::protocol::EncryptedMediaPolicy =
+        mk_core::media::EncryptedMediaPolicy::blossom(&["https://blob.example/".to_owned()]).into();
     let response = pump(
         &mut bridge,
         &signer,
@@ -169,10 +168,7 @@ async fn open_shared() -> Shared {
             invitees: Vec::new(),
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: vec![ComponentUpdate {
-                component_id: update.component_id,
-                data: update.data,
-            }],
+            encrypted_media: Some(policy),
         }),
     )
     .await;

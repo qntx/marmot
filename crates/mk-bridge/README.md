@@ -46,7 +46,7 @@ reopened from durable rows.
 
 ## Protocol
 
-`PROTOCOL_VERSION = 12`. Requests over `MAX_REQUEST_BYTES` (64 MiB) are
+`PROTOCOL_VERSION = 13`. Requests over `MAX_REQUEST_BYTES` (64 MiB) are
 refused with `too_large`. Encoding rules: UTF-8 JSON; bytes as lowercase hex;
 `u64` as decimal strings; `u8`/`u16`/`u32` as JSON numbers; options always
 emitted and decoding to `null`; internally-tagged enums with snake_case
@@ -99,6 +99,14 @@ Result payloads that carry more than their request implies:
 | Request        | Result          | Note                                                                                                                                                                              |
 | -------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create_group` | `group_created` | The full `GroupSnapshot`, not just the group id — hosts need `live.nostr_group_id`, the 32-byte transport route publishes carry (`null` when the group has no routing component). |
+| `send_media`   | `media_sent`    | The exact `MediaReference`s serialized into the message's `imeta` tags, so hosts can hand them to upload bookkeeping and fetch helpers without re-deriving them.                  |
+
+The group encrypted-media policy crosses the bridge typed only:
+`create_group.encrypted_media` and `set_encrypted_media_policy` carry the
+decoded `EncryptedMediaPolicy` (`allowed_locator_kinds`, `endpoints`); the
+bridge encodes and validates the `0x800b` component bytes internally.
+`update_app_components` remains the generic raw-component escape hatch for
+components without a typed surface.
 
 ## Timing
 

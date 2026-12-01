@@ -312,6 +312,22 @@ impl From<core::media::EncryptedMediaPolicy> for EncryptedMediaPolicy {
     }
 }
 
+impl From<EncryptedMediaPolicy> for core::media::EncryptedMediaPolicy {
+    fn from(policy: EncryptedMediaPolicy) -> Self {
+        Self {
+            allowed_locator_kinds: policy.allowed_locator_kinds,
+            endpoints: policy
+                .endpoints
+                .into_iter()
+                .map(|endpoint| core::media::BlobEndpoint {
+                    locator_kind: endpoint.locator_kind,
+                    base_url: endpoint.base_url,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The group's `0x8006` agent text stream policy. `StreamRoles` carries a
 /// private mask in `mk-core`; the wire exposes the raw role bitmasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

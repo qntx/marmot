@@ -1,3 +1,5 @@
+import type { WireError } from "./protocol.ts";
+
 /**
  * The engine port: what a bridge backend (the mk-wasm shell, a native engine thread, or a scripted
  * fake in tests) implements. Every handle call is asynchronous and byte-oriented — the JSON
@@ -18,6 +20,13 @@ export type BridgeHost = {
    * is acknowledged later through `ack_durable`.
    */
   commit: (batch: Uint8Array) => void;
+  /**
+   * Terminal backend poisoning notice. First-party backends invoke this once per backend lifetime,
+   * synchronously when they poison, for every live session the backend serves. Engine deduplicates
+   * it against poisoned call results; backends that cannot report asynchronously instead surface
+   * the same terminal state as a poisoned response on the next call.
+   */
+  poisoned?: (error: WireError) => void;
 };
 
 /** The answer to one bridge `call`: the encoded response envelope plus the reply's payloads. */

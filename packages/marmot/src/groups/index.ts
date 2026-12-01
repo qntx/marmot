@@ -8,7 +8,7 @@ import type { Engine } from "../backend/engine.ts";
 import type {
   AppMessage,
   AttachmentInput,
-  ComponentUpdate,
+  EncryptedMediaPolicy,
   GroupAvatar,
   GroupSnapshot,
   Invitee,
@@ -18,6 +18,7 @@ import type {
   RejoinOffer,
   ReportCategory,
   SendOutcome,
+  SentMedia,
   SentMessage,
 } from "../backend/protocol.ts";
 
@@ -58,14 +59,6 @@ export async function updateGroupProfile(
   profile: { name?: string | undefined; description?: string | undefined },
 ): Promise<SendOutcome> {
   return engine.updateGroupProfile(group, profile.name, profile.description);
-}
-
-export async function updateAppComponents(
-  engine: Engine,
-  group: string,
-  updates: ComponentUpdate[],
-): Promise<SendOutcome> {
-  return engine.updateAppComponents(group, updates);
 }
 
 export async function sendMessage(
@@ -189,6 +182,15 @@ export async function setRetention(
   seconds: bigint,
 ): Promise<SendOutcome> {
   return engine.setRetention(group, seconds);
+}
+
+/** Set the group's encrypted-media policy. */
+export async function setEncryptedMediaPolicy(
+  engine: Engine,
+  group: string,
+  policy: EncryptedMediaPolicy,
+): Promise<SendOutcome> {
+  return engine.setEncryptedMediaPolicy(group, policy);
 }
 
 /** Request the group's terminal disband. */
@@ -323,7 +325,7 @@ export async function sendSealedMedia(
   caption: string,
   refs: MediaAttachmentRef[],
   tags: string[][] = [],
-): Promise<SentMessage> {
+): Promise<SentMedia> {
   return engine.sendMedia(group, caption, refs, tags);
 }
 

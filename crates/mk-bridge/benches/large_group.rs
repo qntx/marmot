@@ -273,7 +273,7 @@ async fn run_n(n: usize) -> Value {
             invitees,
             own_devices: Vec::new(),
             admins: Vec::new(),
-            components: Vec::new(),
+            encrypted_media: None,
         }))
         .await;
     let create_ms = ms_since(start);

@@ -22,6 +22,7 @@ import type {
   BridgeRequest,
   ClockReading,
   ComponentUpdate,
+  EncryptedMediaPolicy,
   GroupAvatar,
   GroupSnapshot,
   InputReport,
@@ -40,6 +41,7 @@ import type {
   ReportCategory,
   SealedAttachmentResult,
   SendOutcome,
+  SentMedia,
   SentMessage,
   SessionEvent,
   SignOutResult,
@@ -131,6 +133,8 @@ export class Engine {
   private readonly options: EngineOptions;
   private handle: BridgeHandle | undefined = undefined;
   private failed: BridgeError | undefined = undefined;
+  private poisonedError: BridgeError | undefined = undefined;
+  private readonly poisonedListeners = new Set<(error: BridgeError) => void>();
   private queue: Promise<void> = Promise.resolve();
   private readonly pendingCommits = new Set<Promise<void>>();
   private deferredAcks: bigint[] | undefined = undefined;
@@ -151,6 +155,32 @@ export class Engine {
     return engine;
   }
 
+  private notifyPoisoned(error: BridgeError): void {
+    if (this.poisonedError !== undefined) {
+      return;
+    }
+    this.poisonedError = error;
+    for (const listener of this.poisonedListeners) {
+      listener(error);
+    }
+  }
+
+  /**
+   * Register for the backend's terminal poisoned notice. A backend that already poisoned invokes
+   * the listener immediately; the notice is delivered exactly once per engine lifetime.
+   */
+  onPoisoned(listener: (error: BridgeError) => void): () => void {
+    const existing = this.poisonedError;
+    if (existing !== undefined) {
+      listener(existing);
+      return () => undefined;
+    }
+    this.poisonedListeners.add(listener);
+    return () => {
+      this.poisonedListeners.delete(listener);
+    };
+  }
+
   private async start(): Promise<void> {
     const rows = await this.kv.load();
     let payload: Uint8Array | undefined = encodeRows(rows);
@@ -165,6 +195,9 @@ export class Engine {
       },
       commit: (batch) => {
         this.onCommit(batch);
+      },
+      poisoned: () => {
+        this.notifyPoisoned(new BridgeError({ kind: "poisoned" }));
       },
     };
     // Acks defer until the session is ready: the bridge rejects `ack_durable` while
@@ -356,7 +389,11 @@ export class Engine {
       );
     }
     if (response.type === "error") {
-      throw new BridgeError(response.error);
+      const error = new BridgeError(response.error);
+      if (error.wire.kind === "poisoned") {
+        this.notifyPoisoned(error);
+      }
+      throw error;
     }
     return response.result;
   }
@@ -493,7 +530,7 @@ export class Engine {
     invitees?: Invitee[];
     ownDevices?: Invitee[];
     admins?: string[];
-    components?: ComponentUpdate[];
+    encryptedMedia?: EncryptedMediaPolicy;
   }): Promise<GroupSnapshot> {
     return this.op(
       {
@@ -504,7 +541,7 @@ export class Engine {
         invitees: args.invitees ?? [],
         own_devices: args.ownDevices ?? [],
         admins: args.admins ?? [],
-        components: args.components ?? [],
+        encryptedMedia: args.encryptedMedia,
       },
       (r) => (r.type === "group_created" ? r.group : MISS),
     );
@@ -557,6 +594,13 @@ export class Engine {
   /** Apply app-component updates. */
   async updateAppComponents(group: string, updates: ComponentUpdate[]): Promise<SendOutcome> {
     return this.op({ type: "update_app_components", group, updates }, (r) =>
+      r.type === "send_outcome" ? r.outcome : MISS,
+    );
+  }
+
+  /** Set the group's encrypted-media policy; the bridge encodes its `0x800b` component. */
+  async setEncryptedMediaPolicy(group: string, policy: EncryptedMediaPolicy): Promise<SendOutcome> {
+    return this.op({ type: "set_encrypted_media_policy", group, policy }, (r) =>
       r.type === "send_outcome" ? r.outcome : MISS,
     );
   }
@@ -687,9 +731,11 @@ export class Engine {
     caption: string,
     attachments: MediaAttachmentRef[],
     tags: string[][] = [],
-  ): Promise<SentMessage> {
+  ): Promise<SentMedia> {
     return this.op({ type: "send_media", group, caption, attachments, tags }, (r) =>
-      r.type === "message_sent" ? { outcome: r.outcome, message: r.message } : MISS,
+      r.type === "media_sent"
+        ? { outcome: r.outcome, message: r.message, attachments: r.attachments }
+        : MISS,
     );
   }
 

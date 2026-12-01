@@ -79,7 +79,7 @@ fn deferred_peel_flow() {
         }],
         own_devices: vec![],
         admins: vec![],
-        components: vec![],
+        encrypted_media: None,
     }));
     let Response::Ok { result } = response else {
         panic!("create_group: {response:?}");

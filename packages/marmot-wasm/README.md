@@ -22,9 +22,12 @@ settlement of the call that produced them — the `Backend` port is
 unchanged, so `Engine`/`MarmotClient` need no other change.
 
 The host constructs the Worker itself (bundlers must see the
-`new Worker(new URL(...), { type: "module" })` call site) and owns its
-lifecycle — `terminate()` plus a fresh Worker on lock, account switch or
-teardown. Write a thin entry in your app so the bundler can resolve it:
+`new Worker(new URL(...), { type: "module" })` call site), then hands
+ownership to `workerBackend`: the returned backend's `close()` terminates
+it. Close the client first so its bridge handle closes inside the worker,
+then close the backend; `close()` is idempotent. Hosts must not terminate
+the worker themselves or keep a side table of worker ownership. Write a
+thin entry in your app so the bundler can resolve it:
 
 ```ts
 // marmot-worker.ts — one line, re-exporting the shipped worker entry
@@ -38,7 +41,7 @@ const worker = new Worker(new URL("./marmot-worker.ts", import.meta.url), {
   type: "module",
 });
 const backend = await workerBackend(worker);
-// engine use as usual; on teardown: worker.terminate()
+// engine use as usual; on teardown: await client.close(), then await backend.close()
 ```
 
 `workerBackend` resolves once the worker has instantiated the wasm (the
@@ -48,7 +51,11 @@ and rejects when init fails or the worker script speaks another protocol
 revision, e.g. a stale cached worker paired with a newer page. Failure
 semantics mirror the inline backend: a worker error or an exception
 inside the worker poisons the backend, and every pending and later
-`open`/`call`/`drain` resolves the encoded `poisoned` envelope.
+`open`/`call`/`drain` resolves the encoded `poisoned` envelope. The first
+poisoning also invokes the optional `BridgeHost.poisoned` callback once
+per backend lifetime for every live session — including a worker error
+while no call is in flight — so the client can emit its single terminal
+notice without wrapping every method.
 
 Buffer hand-over rule: plaintext/ciphertext buffers passed as payloads
 (e.g. into `sendMedia`/`openAttachment`) are transferred, not copied —
@@ -58,7 +65,9 @@ Compute previews (thumbnails, dimensions, hashes) before the call, or
 
 After a trap, the backend poisons: every later `open`/`call`/`drain` on
 every handle returns the encoded `{"type":"error","error":{"kind":"poisoned"}}`
-envelope.
+envelope, after the once-only `BridgeHost.poisoned` callback has fired for
+every live session. `close` removes a session from that live set and stays
+safe on a poisoned backend.
 
 The shipped release build (`opt-level = "z"` + `wasm-opt -Oz`) measured
 5,514,485 bytes raw and 2,821,596 bytes gzipped (gzip -9, 2026-11);

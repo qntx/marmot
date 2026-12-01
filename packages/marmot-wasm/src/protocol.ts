@@ -8,7 +8,7 @@
  */
 
 /** The protocol revision both halves implement. Bump on any shape change. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 /** The wasm source spellings `init` accepts; structured-cloned into the worker. */
 export type WasmSource = string | ArrayBufferView | ArrayBuffer | WebAssembly.Module;
@@ -27,5 +27,6 @@ export type WorkerEvent =
   | { kind: "ready"; protocol: number }
   | { kind: "initFailed"; message: string }
   | { kind: "fatal"; message: string }
+  | { kind: "poisoned" }
   | { kind: "commit"; id: number; batch: Uint8Array }
   | { kind: "reply"; seq: number; response: Uint8Array; payloads: Uint8Array[] };

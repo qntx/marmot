@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::ser::{hex_bytes, hex_str, hex_str_seq, opt_hex_bytes, u64_str};
 use super::types::{
-    AppMessage, AttachmentInput, ComponentUpdate, Event, GroupAvatar, Invitee, MediaAttachmentRef,
-    MediaReference, MessageIntent, RelayResult, ReportCategory, SignerReply,
+    AppMessage, AttachmentInput, ComponentUpdate, EncryptedMediaPolicy, Event, GroupAvatar,
+    Invitee, MediaAttachmentRef, MediaReference, MessageIntent, RelayResult, ReportCategory,
+    SignerReply,
 };
 
 /// The empty argument struct every argument-less request wraps.
@@ -111,8 +112,8 @@ pub struct CreateGroupRequest {
     /// Additional founding admins besides the creator, 32-byte hex each.
     #[serde(with = "hex_str_seq")]
     pub admins: Vec<[u8; 32]>,
-    /// Additional initial app components.
-    pub components: Vec<ComponentUpdate>,
+    /// The group's initial encrypted-media policy, decoded.
+    pub encrypted_media: Option<EncryptedMediaPolicy>,
 }
 
 /// Invite accounts to a group.
@@ -351,6 +352,17 @@ pub struct SetGroupAvatarRequest {
     pub avatar: Option<GroupAvatar>,
 }
 
+/// Set the group's encrypted-media policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetEncryptedMediaPolicyRequest {
+    /// The group, hex.
+    #[serde(with = "hex_bytes")]
+    pub group: Vec<u8>,
+    /// The replacement policy, decoded.
+    pub policy: EncryptedMediaPolicy,
+}
+
 /// Set the group's message retention.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -531,6 +543,8 @@ pub enum Request {
     SetGroupAvatar(SetGroupAvatarRequest),
     /// Set the group's message retention.
     SetRetention(SetRetentionRequest),
+    /// Set the group's encrypted-media policy.
+    SetEncryptedMediaPolicy(SetEncryptedMediaPolicyRequest),
     /// Request the group's terminal disband.
     Disband(DisbandRequest),
     /// Require the lifecycle component on the group.
