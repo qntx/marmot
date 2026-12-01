@@ -84,7 +84,7 @@
     "fake-indexeddb": "6.2.8",
     "publint": "0.3.25",
     "typescript": "7.0.2",
-    "vite-plus": "1.6.0"
+    "vite-plus": "1.8.0"
   },
   "devEngines": {
     "packageManager": {
