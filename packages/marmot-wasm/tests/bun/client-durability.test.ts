@@ -26,7 +26,6 @@ describe("client durability (bun)", () => {
     expect(1).toBeGreaterThan(0);
   }, 120_000);
 
-  // oxlint-disable-next-line vitest/prefer-each -- bun:test's declared surface has no test.each
   for (const stage of ["buffered", "commit", "cursor", "handler"] as KillStage[]) {
     test(`kill at the ${stage} stage loses nothing`, async () => {
       await killAtStage(stage);
