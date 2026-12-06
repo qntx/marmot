@@ -17,13 +17,6 @@ feature-depth = 1
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
-  # curve25519-dalek 5.0.0 AVX-512 backend miscomputes scalar multiplications. That backend is
-  # compiled only with --cfg curve25519_dalek_backend="avx512" or target_feature
-  # +avx512ifma,+avx512vl (or target-cpu=native); no build here sets either (wasm32, iOS and
-  # Android ARM, Android x86_64 at the default baseline), so the code is not in any artifact.
-  # The fix (5.1.0, 2026-11-29) is inside the 7-day cool-down; bump the lockfiles on or after
-  # 2026-12-06 and delete this entry.
-  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not compiled in any build (no avx512 cfg or target features); fix 5.1.0 is inside the 7-day cool-down, bump on 2026-12-06" },
   # libsqlite3-sys 0.38.2 (rusqlite 0.40, storage-sqlite dev-dep only, pinned
   # MDK rev): fix needs rusqlite 0.41 which the pinned MDK does not accept.
   { id = "RUSTSEC-2026-0459", reason = "dev-dependency of pinned MDK storage-sqlite; upgrade blocked on upstream rusqlite bump" },
