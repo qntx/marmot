@@ -73,14 +73,14 @@
     "pack:local": "vp pack && bun pm pack"
   },
   "dependencies": {
-    "@qntx/nostr": "^0.16.0"
+    "@qntx/nostr": "^0.18.0"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@noble/ciphers": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@qntx/tsconfig": "1.0.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "fake-indexeddb": "6.2.8",
     "publint": "0.3.25",
     "typescript": "7.0.2",
