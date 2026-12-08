@@ -69,15 +69,15 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@playwright/test": "1.65.1",
-    "@qntx/nostr": "0.16.0",
+    "@qntx/nostr": "0.18.0",
     "@qntx/tsconfig": "1.0.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "binaryen": "132.0.0",
     "nostr-tools": "2.26.1",
     "publint": "0.3.25",
     "typescript": "7.0.2",
     "vite-plus": "1.8.0",
-    "ws": "8.23.0"
+    "ws": "8.23.1"
   },
   "devEngines": {
     "packageManager": {
