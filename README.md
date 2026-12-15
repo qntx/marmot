@@ -4,9 +4,7 @@
 
 Marmot is an MLS-over-Nostr SDK for web, iOS and Android.
 
-Status: pre-release.
-
-Changes are tracked in [CHANGELOG.md](CHANGELOG.md); contributor rules and the local gate live in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Changes are tracked in [CHANGELOG.md](CHANGELOG.md); contributor rules and the local gate live in [AGENTS.md](AGENTS.md).
 
 ## License
 
