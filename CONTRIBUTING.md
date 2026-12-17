@@ -225,6 +225,17 @@ cargo +nightly fuzz run <target> -- -max_total_time=60
 CI (`ci-rust-fuzz`) runs every target for 60 s starting from an empty
 corpus — no seeds needed there.
 
+## wasm build and tests
+
+```bash
+bun run --cwd packages/marmot-wasm build:wasm        # mk-wasm release + glue + pack
+bun run --cwd packages/marmot-wasm check:size        # gzip -9 <= 3,000,000 B
+bun run --cwd packages/marmot-wasm check:generated   # committed glue is current
+bun run --cwd packages/marmot-wasm test:wasm         # Node + Bun flow and panic suites
+bun run --cwd packages/marmot-wasm test:browser      # Chromium e2e (Playwright)
+bun run --cwd packages/marmot-wasm test:browser:memory  # opt-in 10k-message memory run
+```
+
 ## Native build (`packages/marmot-native`)
 
 `bun run build:native [--ios] [--android] [--host]` (no flag = `--ios
