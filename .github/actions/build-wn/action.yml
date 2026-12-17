@@ -1,9 +1,10 @@
 name: build-wn
 description: >-
   Build White Noise wn/wnd (MDK's wn-cli package) from source at one commit,
-  with MDK's own toolchain file and its checksum-pinned Odin installer. The
-  binaries are cached by commit, Rust channel and runner platform, so a pin
-  builds once per runner image and every later run restores it.
+  with MDK's own toolchain file; revisions that still build marmot-markdown
+  through Odin use MDK's checksum-pinned installer. The binaries are cached
+  by commit, Rust channel and runner platform, so a pin builds once per runner
+  image and every later run restores it.
 inputs:
   repository:
     description: GitHub owner/name of the MDK repository.
@@ -58,11 +59,14 @@ runs:
         OUT: ${{ inputs.path }}
       run: |
         set -euo pipefail
-        bash scripts/install-odin.sh "$RUNNER_TEMP/odin"
+        if [ -f scripts/install-odin.sh ]; then
+          bash scripts/install-odin.sh "$RUNNER_TEMP/odin"
+          export ODIN="$RUNNER_TEMP/odin/odin"
+        fi
         # No arguments: the toolchain file's channel and components
         # (marmot-markdown's build needs llvm-tools-preview).
         rustup toolchain install
-        ODIN="$RUNNER_TEMP/odin/odin" CARGO_TARGET_DIR="$RUNNER_TEMP/wn-target" \
+        CARGO_TARGET_DIR="$RUNNER_TEMP/wn-target" \
           cargo +"$CHANNEL" build --release --locked -p wn-cli --bins
         mkdir -p "$OUT"
         cp "$RUNNER_TEMP/wn-target/release/wn" "$RUNNER_TEMP/wn-target/release/wnd" "$OUT/"
