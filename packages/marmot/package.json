@@ -77,14 +77,14 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
-    "@noble/ciphers": "2.4.0",
-    "@noble/hashes": "2.4.0",
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.0",
     "@qntx/tsconfig": "1.0.1",
-    "@types/node": "26.6.6",
-    "fake-indexeddb": "6.2.8",
+    "@types/node": "26.6.12",
+    "fake-indexeddb": "6.2.9",
     "publint": "0.3.25",
     "typescript": "7.0.2",
-    "vite-plus": "1.8.0"
+    "vite-plus": "1.10.0"
   },
   "devEngines": {
     "packageManager": {
