@@ -69,7 +69,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@playwright/test": "1.65.1",
-    "@qntx/nostr": "0.16.0",
+    "@qntx/nostr": "0.19.2",
     "@qntx/tsconfig": "1.0.1",
     "@types/node": "26.6.6",
     "binaryen": "132.0.0",
