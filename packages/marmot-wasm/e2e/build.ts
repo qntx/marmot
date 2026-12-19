@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+
 /** Bundle the browser harness and the packed wasm loader into `e2e/dist/` — run before Playwright. */
 
 async function bundle(entrypoint: string, name: string): Promise<string> {
@@ -31,7 +33,22 @@ const harness = await bundle("harness/index.ts", "harness.js");
 const clientHarness = await bundle("harness/client.ts", "client-harness.js");
 const mediaHarness = await bundle("harness/media.ts", "media-harness.js");
 const workerEntry = await bundle("../dist/worker.mjs", "marmot-worker.js");
-const module_ = await bundle("../dist/index.mjs", "marmot.mjs");
+// Bun 1.4.x tree-shaking drops the targets of a re-export-only facade, leaving
+// export names without definitions. Namespace property reads pin the packed
+// loader while preserving its exact public surface.
+const loaderEntry = `${new URL("dist", import.meta.url).pathname}/loader-entry.mjs`;
+writeFileSync(
+  loaderEntry,
+  `import * as packed from "../../dist/index.mjs";
+
+const createBackend = packed.createBackend;
+const load = packed.load;
+const workerBackend = packed.workerBackend;
+
+export { createBackend, load, workerBackend };
+`,
+);
+const module_ = await bundle("dist/loader-entry.mjs", "marmot.mjs");
 
 // oxlint-disable-next-line no-console
 console.log(`harness: ${harness}`);
