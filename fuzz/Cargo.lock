@@ -1688,6 +1688,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "hkdf",
+ "marmot-forensics",
  "nostr",
  "openmls",
  "openmls_traits",
