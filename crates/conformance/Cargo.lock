@@ -894,6 +894,7 @@ dependencies = [
  "mk-core",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 
@@ -2964,6 +2965,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "hkdf 0.13.0",
+ "marmot-forensics",
  "nostr 0.45.5",
  "openmls",
  "openmls_traits",

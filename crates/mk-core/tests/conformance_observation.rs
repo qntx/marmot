@@ -1,0 +1,232 @@
+//! Exact conformance observation reads through the public `Session` API.
+//! Requires the `testing` feature: the reads are a synthetic-harness surface
+//! and production builds must not expose the exporter commitment.
+
+#![allow(
+    clippy::missing_docs_in_private_items,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::needless_pass_by_value,
+    clippy::tests_outside_test_module,
+    clippy::shadow_reuse,
+    clippy::doc_markdown,
+    reason = "test code"
+)]
+
+use mk_core as _;
+use tokio as _;
+
+use base64 as _;
+use cgka_engine as _;
+use cgka_traits as _;
+use chacha20poly1305 as _;
+use getrandom as _;
+use hex as _;
+use hkdf as _;
+#[cfg(feature = "testing")]
+use marmot_forensics as _;
+use nostr as _;
+use openmls as _;
+use openmls_rust_crypto as _;
+use openmls_traits as _;
+use proptest as _;
+use serde as _;
+use serde_json as _;
+use sha2 as _;
+use storage_sqlite as _;
+use thiserror as _;
+use transport_nostr_peeler as _;
+use url as _;
+use zeroize as _;
+
+#[cfg(feature = "testing")]
+mod support;
+
+#[cfg(feature = "testing")]
+mod conformance_observation_tests {
+    use super::support::*;
+
+    use mk_core::conformance::ConformanceCanonicalStateSnapshot;
+    use mk_core::{GroupAccess, GroupId, SessionEvent};
+
+    const RELAY: &str = "ws://127.0.0.1:7777";
+
+    fn sha256_hex(value: &str) -> bool {
+        value.len() == 64
+            && value
+                .chars()
+                .all(|character| character.is_ascii_hexdigit() && !character.is_ascii_uppercase())
+    }
+
+    /// Rewrite `gid`'s stored `cgka_groups` row so hydration quarantines the
+    /// copy while keeping its record decodable.
+    fn quarantine_group_row(rows: &mut [(Vec<u8>, Vec<u8>)], gid: &GroupId) {
+        let mut tampered = false;
+        for (key, value) in rows.iter_mut() {
+            // A `cgka_groups` row key is `[1]` + length-prefixed group id.
+            if key.first() != Some(&1) || key.len() != 1 + 4 + gid.0.len() || key[5..] != gid.0[..]
+            {
+                continue;
+            }
+            let mut record: serde_json::Value = serde_json::from_slice(value).expect("group row");
+            record["protocol_profile"] = serde_json::Value::String("legacy".to_owned());
+            *value = serde_json::to_vec(&record).expect("re-encode group row");
+            tampered = true;
+        }
+        assert!(tampered, "a stored record row must exist for the group");
+    }
+
+    /// Both exact reads are real protocol state: two converged members agree
+    /// byte-for-byte on the canonical snapshot, the GroupContext hash names
+    /// the selected branch, the exporter commitment is a distinct hash, and
+    /// reopening from durable rows reproduces the same observation.
+    #[tokio::test(flavor = "current_thread")]
+    async fn exact_state_is_shared_and_restart_stable() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, RELAY, &[&b], "exact-observation").await;
+        join_via_welcome(&mut b, &relay, RELAY).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+
+        let left = a
+            .session
+            .conformance_canonical_state_snapshot(&gid)
+            .expect("canonical read")
+            .expect("live canonical state");
+        let right = b
+            .session
+            .conformance_canonical_state_snapshot(&gid)
+            .expect("canonical read")
+            .expect("live canonical state");
+        assert_eq!(left, right, "converged members must agree exactly");
+
+        let ConformanceCanonicalStateSnapshot::Live(live) = &left else {
+            panic!("a joined member's canonical state must be live");
+        };
+        assert!(
+            sha256_hex(&live.group_context_sha256),
+            "GroupContext digest is lowercase SHA-256 hex"
+        );
+        assert!(
+            sha256_hex(&live.exporter_commitment_sha256),
+            "exporter commitment is lowercase SHA-256 hex"
+        );
+        assert_eq!(
+            live.selected_branch_id, live.group_context_sha256,
+            "the canonical GroupContext hash names the selected branch"
+        );
+        assert_ne!(
+            live.exporter_commitment_sha256, live.group_context_sha256,
+            "the exporter commitment is a separate domain-separated read"
+        );
+        assert_eq!(
+            live.epoch,
+            a.session.group(&gid).expect("group").expect("group").epoch
+        );
+
+        assert!(
+            a.session
+                .conformance_pending_work_snapshot(&gid)
+                .expect("pending-work read")
+                .is_some(),
+            "a live copy answers pending work"
+        );
+        assert!(
+            a.session
+                .conformance_structural_progress_snapshot(&gid)
+                .expect("structural-progress read")
+                .is_some(),
+            "a live copy answers structural progress"
+        );
+
+        let reopened = reopen_member(&b).await;
+        let after_restart = reopened
+            .session
+            .conformance_canonical_state_snapshot(&gid)
+            .expect("canonical read after restart")
+            .expect("live canonical state after restart");
+        assert_eq!(
+            after_restart, right,
+            "the exact observation is durable-state reproducible"
+        );
+    }
+
+    /// A copy without readable live protocol state must not invent either
+    /// exact read: unknown groups have no copy, and a quarantined group has a
+    /// durable record but no trustworthy live state.
+    #[tokio::test(flavor = "current_thread")]
+    async fn copies_without_live_state_do_not_fabricate_observations() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, RELAY, &[&b], "quarantined-exact").await;
+        join_via_welcome(&mut b, &relay, RELAY).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+
+        let unknown = GroupId(vec![0x42; 16]);
+        assert!(
+            b.session
+                .conformance_canonical_state_snapshot(&unknown)
+                .expect("unknown canonical read")
+                .is_none()
+        );
+        assert!(
+            b.session
+                .conformance_pending_work_snapshot(&unknown)
+                .expect("unknown pending-work read")
+                .is_none()
+        );
+        assert!(
+            b.session
+                .conformance_structural_progress_snapshot(&unknown)
+                .expect("unknown structural-progress read")
+                .is_none()
+        );
+
+        let mut rows = b.host.durable_rows();
+        quarantine_group_row(&mut rows, &gid);
+        let mut b = reopen_member_from_rows(&b, rows).await;
+        let events = b.session.drain_events().expect("drain hydration events");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SessionEvent::HydrationQuarantined { group } if *group == gid
+            )),
+            "the tampered copy must quarantine at open"
+        );
+        let snapshot = b.session.group(&gid).expect("group").expect("group record");
+        assert_eq!(snapshot.access, GroupAccess::Quarantined);
+        assert!(snapshot.live.is_none());
+
+        assert!(
+            b.session
+                .conformance_canonical_state_snapshot(&gid)
+                .expect("quarantined canonical read")
+                .is_none(),
+            "a quarantined copy must not fabricate canonical state"
+        );
+        assert!(
+            b.session
+                .conformance_pending_work_snapshot(&gid)
+                .expect("quarantined pending-work read")
+                .is_none(),
+            "a quarantined copy must not fabricate pending work"
+        );
+        assert!(
+            b.session
+                .conformance_structural_progress_snapshot(&gid)
+                .expect("quarantined structural-progress read")
+                .is_none(),
+            "a quarantined copy must not fabricate structural progress"
+        );
+    }
+}

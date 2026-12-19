@@ -33,6 +33,8 @@ use chacha20poly1305 as _;
 use getrandom as _;
 use hex as _;
 use hkdf as _;
+#[cfg(feature = "testing")]
+use marmot_forensics as _;
 use mk_core as _;
 use nostr as _;
 use openmls as _;

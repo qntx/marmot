@@ -38,24 +38,27 @@ use async_trait::async_trait;
 #[cfg(test)]
 use cgka_conformance_simulator::SubjectCapability;
 use cgka_conformance_simulator::{
-    AppInvalidationObservation, ClientEventCounts, ClientObservation, ConvergenceFaultSubject,
-    ConvergenceSubject, EpochChangeObservation, ScenarioAdminPolicyObservation,
+    AppInvalidationObservation, ClientEventCounts, ClientObservation, ClientStructuralProgress,
+    ConvergenceDecisionObservation, ConvergenceFaultSubject, ConvergenceSubject,
+    EpochChangeObservation, PendingWorkObservation, ScenarioAdminPolicyObservation,
     ScenarioMessageSelectorV2, ScenarioPredicateObservationV2, ScenarioPredicateV2,
     ScenarioTransportClass, SubjectCreateGroup, SubjectDescriptor, SubjectError,
     SubjectInviteMembers, SubjectOutboundArtifact, SubjectOutboundKind, SubjectOutboundOutcome,
-    SubjectRemoveMembers, SubjectSelfUpdate, SubjectSendApplication, SubjectUpdateAdminPolicy,
-    SubjectUpdateGroupData,
+    SubjectProgressSnapshot, SubjectRemoveMembers, SubjectSelfUpdate, SubjectSendApplication,
+    SubjectTerminalBlocker, SubjectUpdateAdminPolicy, SubjectUpdateGroupData,
 };
 use cgka_traits::transport::{Timestamp, TransportEnvelope, TransportMessage, TransportSource};
 use cgka_traits::types::{MemberId, MessageId};
 #[cfg(test)]
 use mk_core::AccountSigner;
+use mk_core::conformance::AuditEventKind;
 use mk_core::testing::{LocalSigner, ManualClock, RecordingHost};
 use mk_core::{
     AccountId, AppMessage, Clock, ComponentUpdate, CreateGroup, DestinationPolicy, Event, EventId,
     GroupChange, GroupId, Invitee, Opened, OutboundPurpose, RelayResult, RelayStatus, Session,
     SessionConfig, SessionEvent,
 };
+use sha2::Digest as _;
 
 /// One relay URL every group publishes to; delivery is in-process.
 const RELAY: &str = "wss://conformance.mk-core.test";
@@ -101,6 +104,32 @@ fn session_error(err: mk_core::SessionError) -> SubjectError {
     SubjectError::new(code, err.to_string())
 }
 
+/// Derive a client label's signer exactly as the upstream engine harness
+/// does: the label is zero-padded into the identity seed, then searched under
+/// the conformance key domain. Fork vectors assert deterministic tip-committer
+/// outcomes, so random harness keys make branch winners random rather than a
+/// protocol signal.
+#[cfg(test)]
+fn deterministic_signer(label: &str) -> Arc<LocalSigner> {
+    let mut seed = [0u8; 32];
+    let len = label.len().min(32);
+    seed[..len].copy_from_slice(&label.as_bytes()[..len]);
+    let mut counter = 0_u64;
+    loop {
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(b"marmot-cgka-conformance-nostr-key-v1");
+        hasher.update(seed);
+        hasher.update(counter.to_be_bytes());
+        let secret: [u8; 32] = hasher.finalize().into();
+        if let Some(signer) = LocalSigner::from_secret(secret) {
+            return Arc::new(signer);
+        }
+        counter = counter
+            .checked_add(1)
+            .expect("deterministic Nostr key search exhausted");
+    }
+}
+
 fn tag<'a>(event: &'a Event, name: &str) -> Option<&'a str> {
     event
         .tags
@@ -127,6 +156,10 @@ struct SubjectClient {
     /// Session events already drained (e.g. to collect ack ids in `tick`)
     /// but still owed to `observe`.
     pending_events: Vec<SessionEvent>,
+    /// Convergence decisions drained from a previous incarnation before a
+    /// harness restart, preserving the upstream capture's append-only
+    /// observation window.
+    carried_conformance_decisions: Vec<AuditEventKind>,
 }
 
 /// A transport object on the queue: the signed event plus the outbound
@@ -268,6 +301,8 @@ impl SessionSubject {
                     SubjectCapability::ClientStateAssertion,
                     SubjectCapability::WhiteBoxTransportPartition,
                     SubjectCapability::SemanticTransportFaults,
+                    SubjectCapability::ExactConformanceObservation,
+                    SubjectCapability::StructuralProgress,
                 ]
                 .into_iter()
                 .collect(),
@@ -284,7 +319,7 @@ impl SessionSubject {
             account_hex_by_label: BTreeMap::new(),
         };
         for label in labels {
-            let signer = Arc::new(LocalSigner::new());
+            let signer = deterministic_signer(label);
             let clock = Arc::new(ManualClock::new());
             clock.set(SETTLED_MONOTONIC_MS, clock.now().unix_ms);
             let host = Arc::new(RecordingHost::new());
@@ -324,6 +359,7 @@ impl SessionSubject {
                     unreported_key_packages: Vec::new(),
                     mailbox: Vec::new(),
                     pending_events: Vec::new(),
+                    carried_conformance_decisions: Vec::new(),
                 },
             );
         }
@@ -614,6 +650,45 @@ fn transport_message(event: &Event) -> TransportMessage {
         source: TransportSource("nostr".into()),
         envelope,
     }
+}
+
+/// Project the pinned engine's privacy-safe convergence-decision audit event
+/// into the simulator's expectation shape. This mirrors upstream
+/// `observe_convergence_decision`; no cryptographic state or member identity
+/// crosses this projection.
+fn observe_convergence_decision(kind: &AuditEventKind) -> Option<ConvergenceDecisionObservation> {
+    let AuditEventKind::ConvergenceDecision {
+        current_tip_epoch,
+        candidates,
+        decisive_rule,
+        selected_branch_id,
+        selected_tip_epoch,
+        error_kinds,
+        ..
+    } = kind
+    else {
+        return None;
+    };
+    let selected_score = selected_branch_id
+        .as_ref()
+        .and_then(|id| {
+            candidates
+                .iter()
+                .find(|candidate| &candidate.branch_id == id)
+        })
+        .and_then(|candidate| candidate.score.as_ref());
+    Some(ConvergenceDecisionObservation {
+        current_tip_epoch: *current_tip_epoch,
+        selected_branch_id: selected_branch_id.clone(),
+        selected_tip_epoch: *selected_tip_epoch,
+        decisive_rule: decisive_rule.clone(),
+        witness_quorum_met: selected_score
+            .and_then(|score| score.witness_quorum_met)
+            .unwrap_or(false),
+        selected_app_witness_score: selected_score.and_then(|score| score.app_witness_score),
+        candidate_count: candidates.len(),
+        error_kinds: error_kinds.clone(),
+    })
 }
 
 #[async_trait]
@@ -980,6 +1055,8 @@ impl ConvergenceSubject for SessionSubject {
             let client = self.client_mut(label)?;
             let mut events = std::mem::take(&mut client.pending_events);
             events.extend(client.session.drain_events().map_err(session_error)?);
+            let mut captured_decisions = std::mem::take(&mut client.carried_conformance_decisions);
+            captured_decisions.extend(client.session.drain_conformance_decisions());
             let snapshot = gid
                 .as_ref()
                 .and_then(|gid| client.session.group(gid).ok().flatten());
@@ -1071,10 +1148,181 @@ impl ConvergenceSubject for SessionSubject {
                 removed_members,
                 epoch_changes,
                 app_invalidations,
-                convergence_decisions: Vec::new(),
+                convergence_decisions: captured_decisions
+                    .iter()
+                    .filter_map(observe_convergence_decision)
+                    .collect(),
             });
         }
         Ok(observations)
+    }
+
+    fn observe_exact(
+        &mut self,
+        clients: &[String],
+    ) -> Result<Vec<ClientObservation>, SubjectError> {
+        let mut observations = self.observe(clients)?;
+        let gid = self.active_gid()?;
+        for observation in &mut observations {
+            let client = self.client(&observation.client)?;
+            if client.session.group(&gid).map_err(session_error)?.is_none() {
+                return Err(subject_error(
+                    "client_not_in_scenario_group",
+                    format!(
+                        "client {} is not a member of the selected scenario group",
+                        observation.client
+                    ),
+                ));
+            }
+            let canonical = client
+                .session
+                .conformance_canonical_state_snapshot(&gid)
+                .map_err(session_error)?
+                .ok_or_else(|| {
+                    subject_error(
+                        "exact_observation_unavailable",
+                        format!(
+                            "client {} has no readable live protocol state for exact observation",
+                            observation.client
+                        ),
+                    )
+                })?;
+            let engine = client
+                .session
+                .conformance_pending_work_snapshot(&gid)
+                .map_err(session_error)?
+                .ok_or_else(|| {
+                    subject_error(
+                        "exact_observation_unavailable",
+                        format!(
+                            "client {} has no live pending-work state for exact observation",
+                            observation.client
+                        ),
+                    )
+                })?;
+            let (queued, delayed, mailbox) = self.transport_counts_for(&observation.client);
+            observation.canonical_state = Some(canonical);
+            observation.pending_work = Some(PendingWorkObservation {
+                engine,
+                bus_queued_messages: queued,
+                bus_delayed_messages: delayed,
+                bus_mailbox_messages: mailbox,
+                scenario_inputs_pending: 0,
+            });
+        }
+        Ok(observations)
+    }
+
+    fn structural_progress(&mut self) -> Result<SubjectProgressSnapshot, SubjectError> {
+        let labels = self.client_order.clone();
+        for label in &labels {
+            self.sync_outbound(label, None)?;
+        }
+        let gid = self
+            .active_group
+            .as_ref()
+            .and_then(|label| self.scenario_groups.get(label));
+        let mut clients = Vec::new();
+        for label in &labels {
+            let client = self.client(label)?;
+            let engine = match gid {
+                Some(gid) => client
+                    .session
+                    .conformance_structural_progress_snapshot(gid)
+                    .map_err(session_error)?,
+                None => None,
+            };
+            clients.push(ClientStructuralProgress {
+                client: label.clone(),
+                engine,
+                scenario_inputs_pending: 0,
+            });
+        }
+        let current_monotonic_ms = labels
+            .iter()
+            .filter_map(|label| self.clients.get(label))
+            .map(|client| client.clock.now().monotonic_ms)
+            .max()
+            .unwrap_or_default();
+        let outbound_awaiting_acknowledgement = self
+            .records
+            .values()
+            .filter(|record| record.resolution.is_none())
+            .count();
+        let runnable_engine_work = clients
+            .iter()
+            .filter_map(|client| client.engine.as_ref())
+            .map(|engine| engine.runnable_work)
+            .sum::<usize>();
+        let earliest_next_wake_monotonic_ms = clients
+            .iter()
+            .filter_map(|client| {
+                client
+                    .engine
+                    .as_ref()
+                    .and_then(|engine| engine.earliest_next_wake_monotonic_ms)
+            })
+            .min();
+        let deferred_retry_work = clients
+            .iter()
+            .filter_map(|client| client.engine.as_ref())
+            .map(|engine| {
+                engine
+                    .pending_work
+                    .stored_retryable_messages
+                    .saturating_add(engine.pending_work.stored_transport_deferred_messages)
+            })
+            .sum();
+        let scenario_inputs_pending = clients
+            .iter()
+            .map(|client| client.scenario_inputs_pending)
+            .sum();
+        let terminal_blockers = clients
+            .iter()
+            .filter(|client| {
+                client
+                    .engine
+                    .as_ref()
+                    .is_some_and(|engine| engine.terminal_unrecoverable)
+            })
+            .map(|client| SubjectTerminalBlocker::EngineUnrecoverable {
+                client: client.client.clone(),
+            })
+            .collect();
+        let transport_queued_messages = self.queue.len();
+        let transport_delayed_messages = self.withheld.values().map(Vec::len).sum();
+        let transport_mailbox_messages = self
+            .clients
+            .values()
+            .map(|client| client.mailbox.len())
+            .sum();
+
+        let mut snapshot = SubjectProgressSnapshot {
+            schema_version: "1".into(),
+            structural_token: String::new(),
+            current_monotonic_ms,
+            runnable_engine_work,
+            runnable_work: runnable_engine_work
+                .saturating_add(transport_queued_messages)
+                .saturating_add(transport_mailbox_messages),
+            earliest_next_wake_monotonic_ms,
+            deferred_retry_work,
+            outbound_awaiting_acknowledgement,
+            transport_queued_messages,
+            transport_delayed_messages,
+            transport_mailbox_messages,
+            scenario_inputs_pending,
+            terminal_blockers,
+            clients,
+        };
+        let encoded = serde_json::to_vec(&snapshot).map_err(|error| {
+            subject_error(
+                "progress_serialization_failed",
+                format!("serialize structural progress: {error}"),
+            )
+        })?;
+        snapshot.structural_token = hex::encode(sha2::Sha256::digest(encoded));
+        Ok(snapshot)
     }
 
     fn observe_admin_policy(
@@ -1146,14 +1394,21 @@ impl ConvergenceSubject for SessionSubject {
         for label in clients {
             let client = self.client_mut(label)?;
             client.session.drain_events().map_err(session_error)?;
+            client.session.clear_conformance_decisions();
             client.pending_events.clear();
+            client.carried_conformance_decisions.clear();
         }
         Ok(())
     }
 
     fn restart(&mut self, label: &str) -> Result<(), SubjectError> {
         let (signer, clock, host, rows) = {
-            let client = self.client(label)?;
+            let client = self.client_mut(label)?;
+            // The upstream harness keeps one append-only decision capture
+            // across engine reopen. mk-core's capture is incarnation-local,
+            // so carry the pre-restart tail across the replacement session.
+            let drained = client.session.drain_conformance_decisions();
+            client.carried_conformance_decisions.extend(drained);
             (
                 Arc::clone(&client.signer),
                 Arc::clone(&client.clock),
@@ -1186,6 +1441,36 @@ impl ConvergenceSubject for SessionSubject {
 }
 
 impl SessionSubject {
+    /// Per-client transport counts matching the upstream bus's exact
+    /// observation: queued/delayed objects count when their routing targets
+    /// this client. A partition is a delivery fault, not proof that the
+    /// object stopped being pending work; mailbox entries already target the
+    /// client by construction.
+    fn transport_counts_for(&self, label: &str) -> (usize, usize, usize) {
+        let targets = |flight: &InFlight| {
+            if flight.sender == label {
+                return false;
+            }
+            if flight.purpose == OutboundPurpose::Welcome || flight.event.kind == 1059 {
+                return self.account_hex_by_label.get(label).map(String::as_str)
+                    == tag(&flight.event, "p");
+            }
+            true
+        };
+        let queued = self.queue.iter().filter(|flight| targets(flight)).count();
+        let delayed = self
+            .withheld
+            .values()
+            .flatten()
+            .filter(|flight| targets(flight))
+            .count();
+        let mailbox = self
+            .clients
+            .get(label)
+            .map_or(0, |client| client.mailbox.len());
+        (queued, delayed, mailbox)
+    }
+
     /// The queue index of a selector's `occurrence`-th match, mirroring the
     /// engine subject's `semantic_queue_index`: the selector must constrain
     /// something, a `publication` selector must name emitted artifacts, and a
@@ -1321,8 +1606,8 @@ mod tests {
     use std::path::PathBuf;
 
     use cgka_conformance_simulator::{
-        SubjectCapability, VectorFixture, compile_scenario, preflight_compiled_scenario,
-        run_scenario_report_with_subject,
+        SubjectCapability, SubjectCreateGroup, SubjectOutboundOutcome, VectorFixture,
+        compile_scenario, preflight_compiled_scenario, run_scenario_report_with_subject,
     };
 
     use super::SessionSubject;
@@ -1410,10 +1695,10 @@ mod tests {
 
     /// Capabilities a vector's recorded expectations require but the public
     /// `Session` surface cannot satisfy — the expectation-level twin of
-    /// `required_capabilities` for steps. `ConvergenceDecision`, exact
-    /// canonical state, scenario-input ledger and pending-work snapshots need
-    /// the engine subject's forensic capture; decryptability probes mutate
-    /// engine state; account-devices needs 0x800d support.
+    /// `required_capabilities` for steps. Exact canonical state,
+    /// convergence decisions and pending-work snapshots are real reads on
+    /// this subject; decryptability probes mutate engine state and
+    /// account-devices needs 0x800d support, so those stay undeclared.
     fn expectation_capabilities(fixture: &VectorFixture) -> Vec<SubjectCapability> {
         let mut capabilities = BTreeSet::new();
         for expectation in &fixture.expected_outcomes {
@@ -1565,163 +1850,149 @@ mod tests {
     const EXPECTED_REFUSALS: &[(&str, &[SubjectCapability])] = &[
         (
             "account-devices-activation.v1.json",
-            &[
-                SubjectCapability::AccountDevices,
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AccountDevices],
         ),
         (
             "account-devices-activation-loses-to-unsupported-invite.v1.json",
-            &[
-                SubjectCapability::AccountDevices,
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AccountDevices],
         ),
         (
             "account-devices-activation-needs-support.v1.json",
-            &[
-                SubjectCapability::AccountDevices,
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AccountDevices],
         ),
         (
             "account-devices-activation-wins-over-unsupported-invite.v1.json",
-            &[
-                SubjectCapability::AccountDevices,
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AccountDevices],
         ),
         (
             "account-devices-founding.v1.json",
-            &[
-                SubjectCapability::AccountDevices,
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AccountDevices],
         ),
         (
             "account-devices-own-device-removal-loses-to-admin-remove.v1.json",
-            &[
-                SubjectCapability::AccountDevices,
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
-        ),
-        (
-            "admin-handover.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
-        ),
-        (
-            "concurrent-invite-fork-recovery.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
-        ),
-        (
-            "conversation.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
-        ),
-        (
-            "convergence-committer-selected.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
-        ),
-        (
-            "convergence-witness-selected.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
+            &[SubjectCapability::AccountDevices],
         ),
         (
             "cross-route-own-commit-recovery.v1.json",
             &[
-                SubjectCapability::ExactConformanceObservation,
                 SubjectCapability::ActiveDecryptabilityProbe,
                 SubjectCapability::VirtualTime,
-                SubjectCapability::StructuralProgress,
             ],
-        ),
-        (
-            "deferred-tick-catchup.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::StructuralProgress,
-            ],
-        ),
-        (
-            "group-data-fork-recovery.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
         ),
         (
             "group-profile-update.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::ActiveDecryptabilityProbe,
-                SubjectCapability::StructuralProgress,
-            ],
-        ),
-        (
-            "incidents/convergence-incident.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
-        ),
-        (
-            "incidents/fork-recovery-incident.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
-        ),
-        (
-            "incidents/membership-fork-recovery-incident.v1.json",
-            &[SubjectCapability::ExactConformanceObservation],
+            &[SubjectCapability::ActiveDecryptabilityProbe],
         ),
         (
             "incremental-growth.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::AssertionEvaluation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AssertionEvaluation],
         ),
         (
             "latecomer-forward-secrecy.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::AssertionEvaluation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AssertionEvaluation],
         ),
         (
             "leaver-removal-secrecy.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::AssertionEvaluation,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::AssertionEvaluation],
         ),
         (
             "multigroup-isolation.v1.json",
             &[
                 SubjectCapability::MultiGroup,
-                SubjectCapability::ExactConformanceObservation,
                 SubjectCapability::AssertionEvaluation,
             ],
         ),
         (
             "route-equivalence.v1.json",
-            &[
-                SubjectCapability::ExactConformanceObservation,
-                SubjectCapability::ActiveDecryptabilityProbe,
-                SubjectCapability::StructuralProgress,
-            ],
+            &[SubjectCapability::ActiveDecryptabilityProbe],
         ),
     ];
 
     /// Vectors whose recorded trace asserts `ProtocolProfile::Legacy`
     /// semantics a `Current`-profile `Session` cannot reproduce.
     const PROFILE_REFUSALS: &[&str] = &["publish-fail.v1.json"];
+
+    /// The descriptor may name exact reads only when the same subject can
+    /// execute them: after one confirmed create, both members expose equal
+    /// canonical state, empty pending work, and a versioned structural token.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn exact_capabilities_are_executable_reads() {
+        let labels = vec!["alice".to_owned(), "bob".to_owned()];
+        let mut subject = SessionSubject::new(&labels)
+            .await
+            .expect("subject constructs");
+        let descriptor = subject.descriptor();
+        assert!(
+            descriptor.supports(SubjectCapability::ExactConformanceObservation),
+            "descriptor advertises exact observation"
+        );
+        assert!(
+            descriptor.supports(SubjectCapability::StructuralProgress),
+            "descriptor advertises structural progress"
+        );
+
+        let invitees = vec!["bob".to_owned()];
+        let required_features = Vec::new();
+        let initial_admins = vec!["alice".to_owned()];
+        subject
+            .create_group(SubjectCreateGroup {
+                action_id: "step-0:create_group",
+                creator: "alice",
+                name: "exact-harness",
+                invitees: &invitees,
+                required_features: &required_features,
+                initial_admins: &initial_admins,
+                pending: "create",
+            })
+            .await
+            .expect("create group");
+        let create = subject
+            .poll_outbound("alice")
+            .expect("poll create outbound")
+            .into_iter()
+            .find(|artifact| artifact.publication.as_deref() == Some("create"))
+            .expect("create artifact");
+        subject
+            .acknowledge_outbound(
+                "alice",
+                &create.outbound_id,
+                SubjectOutboundOutcome::Accepted,
+            )
+            .await
+            .expect("confirm create");
+        subject.deliver_all().expect("deliver create");
+        subject.tick(&["bob".to_owned()]).await.expect("bob joins");
+
+        let observations = subject.observe_exact(&labels).expect("exact observation");
+        assert_eq!(observations.len(), 2, "both members observed");
+        let first = observations[0]
+            .canonical_state
+            .as_ref()
+            .expect("first canonical state");
+        for observation in &observations {
+            assert_eq!(
+                observation.canonical_state.as_ref(),
+                Some(first),
+                "converged members expose byte-identical canonical state"
+            );
+            assert!(
+                observation
+                    .pending_work
+                    .as_ref()
+                    .expect("pending work")
+                    .is_empty(),
+                "a settled create leaves no pending work"
+            );
+        }
+        let progress = subject.structural_progress().expect("structural progress");
+        assert_eq!(progress.schema_version, "1", "progress schema");
+        assert_eq!(
+            progress.structural_token.len(),
+            64,
+            "structural token is SHA-256 hex"
+        );
+        assert_eq!(progress.clients.len(), 2, "progress covers both clients");
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mdk_recorded_vectors() {

@@ -24,6 +24,8 @@ use cgka_traits as _;
 use chacha20poly1305 as _;
 use getrandom as _;
 use hkdf as _;
+#[cfg(feature = "testing")]
+use marmot_forensics as _;
 use openmls as _;
 use openmls_rust_crypto as _;
 use openmls_traits as _;
