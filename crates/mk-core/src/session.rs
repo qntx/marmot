@@ -348,6 +348,8 @@ impl PendingProof {
             engine: built.engine,
             #[cfg(feature = "testing")]
             conformance_decisions: built.conformance_decisions,
+            #[cfg(feature = "testing")]
+            conformance_inputs: crate::conformance::ConformanceInputCapture::default(),
             signer: Arc::clone(&self.signer),
             clock: Arc::clone(&self.clock),
             destination_policy: self.destination_policy,
@@ -1087,6 +1089,8 @@ pub struct Session {
     pub(crate) engine: Engine<KvStorageProvider>,
     #[cfg(feature = "testing")]
     pub(crate) conformance_decisions: crate::conformance::ConformanceDecisionCapture,
+    #[cfg(feature = "testing")]
+    pub(crate) conformance_inputs: crate::conformance::ConformanceInputCapture,
     signer: Arc<dyn AccountSigner>,
     clock: Arc<dyn Clock>,
     destination_policy: DestinationPolicy,
@@ -1205,6 +1209,8 @@ impl Session {
                 engine: built.engine,
                 #[cfg(feature = "testing")]
                 conformance_decisions: built.conformance_decisions,
+                #[cfg(feature = "testing")]
+                conformance_inputs: crate::conformance::ConformanceInputCapture::default(),
                 signer,
                 clock: config.clock,
                 destination_policy: config.destination_policy,
@@ -3310,6 +3316,8 @@ impl Session {
                 .begin_savepoint()
                 .map_err(SessionError::Storage)?;
             let result = self.engine.ingest(message).await;
+            #[cfg(feature = "testing")]
+            self.conformance_inputs.note_ingest(&result);
             self.signer_latch.disarm();
             if let Some(verdict) = self.signer_latch.verdict() {
                 drop(savepoint);
@@ -3337,11 +3345,10 @@ impl Session {
             }
             TransportEnvelope::Welcome { .. } => None,
         };
-        let outcome = self
-            .engine
-            .ingest(message)
-            .await
-            .map_err(session_engine_error)?;
+        let result = self.engine.ingest(message).await;
+        #[cfg(feature = "testing")]
+        self.conformance_inputs.note_ingest(&result);
+        let outcome = result.map_err(session_engine_error)?;
         let input = input_outcome(&outcome);
         if let Some(transport_group_id) = transport_group_id
             && event.kind == 445
@@ -3539,9 +3546,10 @@ impl Session {
     pub fn drain_events(&mut self) -> Result<Vec<SessionEvent>, SessionError> {
         let now_secs = self.clock.now().unix_ms / 1_000;
         let now_ms = self.now_ms();
-        let mapped: Vec<crate::events::MappedEvent> = self
-            .engine
-            .drain_events()
+        let drained = self.engine.drain_events();
+        #[cfg(feature = "testing")]
+        self.conformance_inputs.note_events(&drained);
+        let mapped: Vec<crate::events::MappedEvent> = drained
             .into_iter()
             .filter_map(|event| session_event(event, now_secs))
             .collect();

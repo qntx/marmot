@@ -48,8 +48,10 @@ mod support;
 mod conformance_observation_tests {
     use super::support::*;
 
-    use mk_core::conformance::ConformanceCanonicalStateSnapshot;
-    use mk_core::{GroupAccess, GroupChange, GroupId, SessionEvent};
+    use mk_core::conformance::{
+        ConformanceCanonicalStateSnapshot, ConformanceInputEvent, IngestOutcome, MessageState,
+    };
+    use mk_core::{AppMessage, GroupAccess, GroupChange, GroupId, OutboundPurpose, SessionEvent};
 
     const RELAY: &str = "ws://127.0.0.1:7777";
 
@@ -346,4 +348,106 @@ mod conformance_observation_tests {
         assert_terminal(&reopen_member(&b).await);
     }
 
+    /// The scenario-input seam reports the engine facts the simulator's
+    /// ledger needs: the sender's stored aliases and disposition of its own
+    /// application message plus the outbound's inner id, and on the receiver
+    /// the raw ingest outcome and the delivery under that same inner id.
+    #[tokio::test(flavor = "current_thread")]
+    async fn scenario_input_seam_reports_engine_facts() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, RELAY, &[&b], "scenario-inputs").await;
+        join_via_welcome(&mut b, &relay, RELAY).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        a.session.drain_conformance_input_events();
+        b.session.drain_conformance_input_events();
+        let _ = b.session.take_conformance_ingest_outcome();
+
+        a.clock.advance(1_000);
+        let sent = a
+            .session
+            .send_message(
+                &gid,
+                AppMessage {
+                    kind: 9,
+                    tags: Vec::new(),
+                    content: "ledger".to_owned(),
+                },
+            )
+            .await
+            .expect("send");
+        if let Some(seq) = a.session.awaiting_durability() {
+            a.session.acknowledge_durable(seq);
+        }
+        let item = a
+            .session
+            .take_outbound()
+            .expect("take_outbound")
+            .into_iter()
+            .find(|item| item.purpose == OutboundPurpose::ApplicationMessage)
+            .expect("the application message is staged");
+        assert_eq!(
+            a.session
+                .conformance_outbound_app_event_id(&item.id)
+                .expect("outbound inner id"),
+            Some(sent.message.id().to_hex()),
+            "the staged outbound names the sent inner event"
+        );
+        let aliases = a
+            .session
+            .conformance_message_aliases(&item.event.id)
+            .expect("sender aliases");
+        assert_eq!(
+            aliases.first().map(|alias| alias.as_slice().to_vec()),
+            Some(item.event.id.0.to_vec()),
+            "the transport id is the first alias"
+        );
+        assert!(
+            a.session
+                .conformance_message_state(&aliases)
+                .expect("sender state")
+                .is_some(),
+            "the sender stores its own application message"
+        );
+        assert_eq!(
+            a.session
+                .conformance_message_state(&[mk_core::conformance::MessageId::new(vec![7; 32])])
+                .expect("absent state"),
+            None
+        );
+
+        b.session.ingest(&item.event).await.expect("ingest");
+        assert_eq!(
+            b.session.take_conformance_ingest_outcome(),
+            Some(Ok(IngestOutcome::Processed)),
+            "the raw engine outcome is captured"
+        );
+        assert_eq!(b.session.take_conformance_ingest_outcome(), None);
+        let events = b.session.drain_events().expect("drain");
+        let delivered = events
+            .iter()
+            .find_map(|event| match event {
+                SessionEvent::MessageReceived { message, .. } => Some(message.id.clone()),
+                _ => None,
+            })
+            .expect("delivered");
+        assert_eq!(
+            b.session.drain_conformance_input_events(),
+            vec![ConformanceInputEvent::Delivered {
+                logical_id: delivered.clone()
+            }],
+            "delivery is captured under the inner event id"
+        );
+        assert_eq!(delivered, sent.message.id().to_hex());
+        assert_eq!(
+            b.session
+                .conformance_message_state(&aliases)
+                .expect("receiver state"),
+            Some(MessageState::Processed)
+        );
+    }
 }
