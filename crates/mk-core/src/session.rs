@@ -326,14 +326,14 @@ impl PendingProof {
             });
         }
         let latch = Arc::new(SignerLatch::new(self.provider.store().clone()));
-        let engine = match build_engine(
+        let built = match build_engine(
             &self.provider,
             &self.signer,
             &self.clock,
             Arc::new(RefusingProofSigner::new()),
             &latch,
         ) {
-            Ok(engine) => engine,
+            Ok(built) => built,
             Err(error) => {
                 return Err(ProofRejected {
                     pending: Box::new(self),
@@ -345,7 +345,11 @@ impl PendingProof {
         };
         let session = Session {
             provider: self.provider.clone(),
-            engine,
+            engine: built.engine,
+            #[cfg(feature = "testing")]
+            conformance_decisions: built.conformance_decisions,
+            #[cfg(feature = "testing")]
+            conformance_inputs: crate::conformance::ConformanceInputCapture::default(),
             signer: Arc::clone(&self.signer),
             clock: Arc::clone(&self.clock),
             destination_policy: self.destination_policy,
@@ -369,6 +373,13 @@ impl PendingProof {
     }
 }
 
+/// The engine plus every test-observation handle constructed with it.
+struct BuiltEngine {
+    engine: Engine<KvStorageProvider>,
+    #[cfg(feature = "testing")]
+    conformance_decisions: crate::conformance::ConformanceDecisionCapture,
+}
+
 /// Build an engine over `provider` with our adapters and registration set.
 fn build_engine(
     provider: &KvStorageProvider,
@@ -376,10 +387,12 @@ fn build_engine(
     clock: &Arc<dyn Clock>,
     proof_signer: Arc<dyn AccountIdentityProofSigner>,
     latch: &Arc<SignerLatch>,
-) -> Result<Engine<KvStorageProvider>, EngineError> {
+) -> Result<BuiltEngine, EngineError> {
     let adapter = Arc::new(SignerAdapter::new(Arc::clone(signer), Arc::clone(latch)));
     let peeler = NostrMlsPeeler::new().with_welcome_signer_arc(adapter);
-    EngineBuilder::new(provider.clone())
+    #[cfg(feature = "testing")]
+    let conformance_decisions = crate::conformance::ConformanceDecisionCapture::default();
+    let builder = EngineBuilder::new(provider.clone())
         .identity(signer.account().0.to_vec())
         .account_identity_proof_signer(proof_signer)
         .protocol_profile(ProtocolProfile::Current)
@@ -390,8 +403,15 @@ fn build_engine(
             Arc::new(EngineWallClock::new(Arc::clone(clock))),
             Arc::new(EngineMaintenanceRandom),
         )
-        .convergence_clock(Arc::new(EngineConvergenceClock::new(Arc::clone(clock))))
-        .build()
+        .convergence_clock(Arc::new(EngineConvergenceClock::new(Arc::clone(clock))));
+    #[cfg(feature = "testing")]
+    let builder = builder.recorder(Box::new(conformance_decisions.recorder()));
+    let engine = builder.build()?;
+    Ok(BuiltEngine {
+        engine,
+        #[cfg(feature = "testing")]
+        conformance_decisions,
+    })
 }
 
 /// The app-component set this session advertises: the engine's mandatory set
@@ -1067,6 +1087,10 @@ pub struct GroupAvatar {
 pub struct Session {
     pub(crate) provider: KvStorageProvider,
     pub(crate) engine: Engine<KvStorageProvider>,
+    #[cfg(feature = "testing")]
+    pub(crate) conformance_decisions: crate::conformance::ConformanceDecisionCapture,
+    #[cfg(feature = "testing")]
+    pub(crate) conformance_inputs: crate::conformance::ConformanceInputCapture,
     signer: Arc<dyn AccountSigner>,
     clock: Arc<dyn Clock>,
     destination_policy: DestinationPolicy,
@@ -1180,9 +1204,13 @@ impl Session {
                     client_name: config.client_name,
                 })))
             }
-            Ok(engine) => open_session(Self {
+            Ok(built) => open_session(Self {
                 provider,
-                engine,
+                engine: built.engine,
+                #[cfg(feature = "testing")]
+                conformance_decisions: built.conformance_decisions,
+                #[cfg(feature = "testing")]
+                conformance_inputs: crate::conformance::ConformanceInputCapture::default(),
                 signer,
                 clock: config.clock,
                 destination_policy: config.destination_policy,
@@ -3288,6 +3316,8 @@ impl Session {
                 .begin_savepoint()
                 .map_err(SessionError::Storage)?;
             let result = self.engine.ingest(message).await;
+            #[cfg(feature = "testing")]
+            self.conformance_inputs.note_ingest(&result);
             self.signer_latch.disarm();
             if let Some(verdict) = self.signer_latch.verdict() {
                 drop(savepoint);
@@ -3315,11 +3345,10 @@ impl Session {
             }
             TransportEnvelope::Welcome { .. } => None,
         };
-        let outcome = self
-            .engine
-            .ingest(message)
-            .await
-            .map_err(session_engine_error)?;
+        let result = self.engine.ingest(message).await;
+        #[cfg(feature = "testing")]
+        self.conformance_inputs.note_ingest(&result);
+        let outcome = result.map_err(session_engine_error)?;
         let input = input_outcome(&outcome);
         if let Some(transport_group_id) = transport_group_id
             && event.kind == 445
@@ -3517,9 +3546,10 @@ impl Session {
     pub fn drain_events(&mut self) -> Result<Vec<SessionEvent>, SessionError> {
         let now_secs = self.clock.now().unix_ms / 1_000;
         let now_ms = self.now_ms();
-        let mapped: Vec<crate::events::MappedEvent> = self
-            .engine
-            .drain_events()
+        let drained = self.engine.drain_events();
+        #[cfg(feature = "testing")]
+        self.conformance_inputs.note_events(&drained);
+        let mapped: Vec<crate::events::MappedEvent> = drained
             .into_iter()
             .filter_map(|event| session_event(event, now_secs))
             .collect();

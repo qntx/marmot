@@ -47,6 +47,8 @@
 
 pub mod agent_stream;
 mod clock;
+#[cfg(feature = "testing")]
+pub mod conformance;
 mod delivered;
 mod error;
 mod events;

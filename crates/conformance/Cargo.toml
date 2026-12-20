@@ -22,6 +22,7 @@ cgka-conformance-simulator = { git = "https://github.com/marmot-protocol/mdk", r
 cgka-traits                = { git = "https://github.com/marmot-protocol/mdk", rev = "3fce95465cdea1edc8456dbd1c6691d1c8dc1f2e", version = "=0.19.0" }
 hex                        = "0.4"
 serde_json                 = "1"
+sha2                       = "0.11"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

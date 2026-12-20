@@ -16,8 +16,10 @@ publish                = false
 [features]
 default = []
 # Public test/support helpers (`mk_core::testing`) used by this crate's
-# integration tests and by the interop crate in later milestones.
-testing = []
+# integration tests and by the interop/conformance harnesses. The feature also
+# enables the pinned engine's read-only conformance snapshot and decision
+# capture seam; production builds must not enable it.
+testing = ["dep:marmot-forensics", "cgka-engine/test-conformance-snapshot"]
 
 [dependencies]
 base64                 = { workspace = true }
@@ -27,6 +29,7 @@ chacha20poly1305       = { workspace = true }
 getrandom              = { workspace = true }
 hex                    = { workspace = true }
 hkdf                   = { workspace = true }
+marmot-forensics       = { workspace = true, optional = true }
 nostr                  = { workspace = true }
 openmls                = { workspace = true }
 openmls_traits         = { workspace = true }

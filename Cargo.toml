@@ -14,6 +14,7 @@ hkdf             = "0.13"
 # MDK at the pinned tag v0.19.0 (upstream.json "mdk").
 cgka-traits            = { git = "https://github.com/marmot-protocol/mdk", rev = "3fce95465cdea1edc8456dbd1c6691d1c8dc1f2e", version = "=0.19.0" }
 cgka-engine            = { git = "https://github.com/marmot-protocol/mdk", rev = "3fce95465cdea1edc8456dbd1c6691d1c8dc1f2e", version = "=0.19.0" }
+marmot-forensics       = { git = "https://github.com/marmot-protocol/mdk", rev = "3fce95465cdea1edc8456dbd1c6691d1c8dc1f2e", version = "=0.19.0" }
 storage-sqlite         = { git = "https://github.com/marmot-protocol/mdk", rev = "3fce95465cdea1edc8456dbd1c6691d1c8dc1f2e", version = "=0.19.0", features = ["test-support"] }
 transport-nostr-peeler = { git = "https://github.com/marmot-protocol/mdk", rev = "3fce95465cdea1edc8456dbd1c6691d1c8dc1f2e", version = "=0.19.0" }
 # Same exact sources as MDK's workspace so the OpenMLS types unify.
