@@ -40,25 +40,25 @@ impl ConformanceDecisionCapture {
 
     /// Remove and return every captured decision, oldest first.
     fn drain(&self) -> Vec<AuditEventKind> {
-        self.decisions
-            .lock()
-            .map(|mut decisions| std::mem::take(&mut *decisions))
-            .unwrap_or_default()
+        std::mem::take(&mut *self.decisions())
     }
 
     /// Reset the capture window.
     fn clear(&self) {
-        if let Ok(mut decisions) = self.decisions.lock() {
-            decisions.clear();
-        }
+        self.decisions().clear();
     }
 
     /// Append one audit event kind.
     fn push(&self, kind: AuditEventKind) {
+        self.decisions().push(kind);
+    }
+
+    /// The buffer, recovered from a poisoned lock: the recorder only appends
+    /// whole values, so a panic elsewhere never leaves it half-written.
+    fn decisions(&self) -> std::sync::MutexGuard<'_, Vec<AuditEventKind>> {
         self.decisions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(kind);
     }
 }
 
@@ -93,10 +93,7 @@ impl Session {
         &self,
         group: &GroupId,
     ) -> Result<Option<ConformanceCanonicalStateSnapshot>, SessionError> {
-        let Some(snapshot) = self.group(group)? else {
-            return Ok(None);
-        };
-        if snapshot.access == GroupAccess::Quarantined {
+        if !self.conformance_readable(group)? {
             return Ok(None);
         }
         self.engine
@@ -105,8 +102,11 @@ impl Session {
             .map_err(session_engine_error)
     }
 
-    /// Aggregate convergence work outstanding in one live group, or `None`
-    /// when the copy cannot answer live state.
+    /// Aggregate convergence work outstanding in one group, or `None` when
+    /// this device holds no readable copy. Like the canonical read, only a
+    /// missing or quarantined copy is refused: a disbanded copy is settled
+    /// terminal lifecycle state the engine seam answers without pending
+    /// convergence inputs.
     ///
     /// # Errors
     /// [`SessionError`] for storage or engine failures.
@@ -114,10 +114,7 @@ impl Session {
         &self,
         group: &GroupId,
     ) -> Result<Option<ConformancePendingWorkSnapshot>, SessionError> {
-        let Some(snapshot) = self.group(group)? else {
-            return Ok(None);
-        };
-        if snapshot.live.is_none() {
+        if !self.conformance_readable(group)? {
             return Ok(None);
         }
         self.engine
@@ -126,8 +123,9 @@ impl Session {
             .map_err(session_engine_error)
     }
 
-    /// Sanitized structural convergence progress for one live group, or
-    /// `None` when the copy cannot answer live state.
+    /// Sanitized structural convergence progress for one group, or `None`
+    /// when this device holds no readable copy. Refuses exactly what
+    /// [`Self::conformance_pending_work_snapshot`] refuses.
     ///
     /// # Errors
     /// [`SessionError`] for storage or engine failures.
@@ -135,16 +133,24 @@ impl Session {
         &self,
         group: &GroupId,
     ) -> Result<Option<ConformanceStructuralProgressSnapshot>, SessionError> {
-        let Some(snapshot) = self.group(group)? else {
-            return Ok(None);
-        };
-        if snapshot.live.is_none() {
+        if !self.conformance_readable(group)? {
             return Ok(None);
         }
         self.engine
             .conformance_structural_progress_snapshot(&engine_gid(group))
             .map(Some)
             .map_err(session_engine_error)
+    }
+
+    /// Whether the exact reads may consult the engine for `group`: a stored
+    /// copy that is not quarantined. The engine's own liveness gate
+    /// (`ensure_group_live`) refuses quarantined and unhydrated groups but
+    /// answers disbanded terminal state, so a record-only disbanded copy
+    /// passes through while a quarantined one is never presented as state.
+    fn conformance_readable(&self, group: &GroupId) -> Result<bool, SessionError> {
+        Ok(self
+            .group(group)?
+            .is_some_and(|snapshot| snapshot.access != GroupAccess::Quarantined))
     }
 
     /// Drain convergence decisions captured since the last drain, oldest

@@ -49,7 +49,7 @@ mod conformance_observation_tests {
     use super::support::*;
 
     use mk_core::conformance::ConformanceCanonicalStateSnapshot;
-    use mk_core::{GroupAccess, GroupId, SessionEvent};
+    use mk_core::{GroupAccess, GroupChange, GroupId, SessionEvent};
 
     const RELAY: &str = "ws://127.0.0.1:7777";
 
@@ -130,6 +130,7 @@ mod conformance_observation_tests {
             a.session.group(&gid).expect("group").expect("group").epoch
         );
 
+        let rows_before = a.host.durable_rows();
         assert!(
             a.session
                 .conformance_pending_work_snapshot(&gid)
@@ -143,6 +144,22 @@ mod conformance_observation_tests {
                 .expect("structural-progress read")
                 .is_some(),
             "a live copy answers structural progress"
+        );
+        assert_eq!(
+            a.session
+                .conformance_canonical_state_snapshot(&gid)
+                .expect("canonical re-read"),
+            Some(left.clone()),
+            "re-reading is idempotent"
+        );
+        assert_eq!(
+            a.host.durable_rows(),
+            rows_before,
+            "the three exact reads never write durable rows"
+        );
+        assert!(
+            a.session.awaiting_durability().is_none(),
+            "the exact reads stage no storage batch"
         );
 
         let reopened = reopen_member(&b).await;
@@ -229,4 +246,104 @@ mod conformance_observation_tests {
             "a quarantined copy must not fabricate structural progress"
         );
     }
+
+    /// One host round for `member`: ingest the group's backlog, tick,
+    /// advance the clock past convergence cutoffs and publish.
+    async fn cycle(member: &mut Member, relay: &FakeRelay, route: &str) -> Vec<SessionEvent> {
+        let mut events = ingest_backlog(member, &group_events(relay, RELAY, route)).await;
+        member.session.tick().await.expect("tick");
+        member.clock.advance(2_000);
+        flush(member, relay).await;
+        events.extend(member.session.drain_events().expect("drain"));
+        events
+    }
+
+    /// Whether `events` announce the group's terminal disband.
+    fn announces_disband(events: &[SessionEvent]) -> bool {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                SessionEvent::GroupStateChanged {
+                    change: GroupChange::Disbanded,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Whether `member` holds `gid` as a disbanded copy.
+    fn copy_disbanded(member: &Member, gid: &GroupId) -> bool {
+        matches!(
+            member.session.group(gid),
+            Ok(Some(snapshot)) if snapshot.access == GroupAccess::Disbanded
+        )
+    }
+
+    /// A disbanded copy is record-only (`live` is `None`), yet its terminal
+    /// lifecycle is authentic protocol state: all three exact reads answer
+    /// it, the pending-work and structural reads report it settled with no
+    /// unresolved convergence input, and the answer survives a restart.
+    #[tokio::test(flavor = "current_thread")]
+    async fn disbanded_copy_answers_every_exact_read() {
+        let relay = FakeRelay::new();
+        let mut a = open_member().await;
+        let mut b = open_member().await;
+        publish_identity(&mut a, &relay, RELAY).await;
+        publish_identity(&mut b, &relay, RELAY).await;
+        let gid = group_with(&mut a, &relay, RELAY, &[&b], "disbanded-exact").await;
+        join_via_welcome(&mut b, &relay, RELAY).await;
+        sync_member(&mut a, &relay, RELAY, &gid).await;
+        sync_member(&mut b, &relay, RELAY, &gid).await;
+        let route = a.route_hex(&gid);
+
+        a.session.disband(&gid).await.expect("disband");
+        let mut a_events = Vec::new();
+        let mut rounds = 0;
+        while rounds < 12 && !(announces_disband(&a_events) && copy_disbanded(&b, &gid)) {
+            a_events.extend(cycle(&mut a, &relay, &route).await);
+            let _ = cycle(&mut b, &relay, &route).await;
+            rounds += 1;
+        }
+
+        let assert_terminal = |member: &Member| {
+            let snapshot = member.session.group(&gid).expect("group").expect("record");
+            assert_eq!(snapshot.access, GroupAccess::Disbanded);
+            assert!(snapshot.live.is_none(), "a disbanded copy is record-only");
+            let canonical = member
+                .session
+                .conformance_canonical_state_snapshot(&gid)
+                .expect("canonical read")
+                .expect("disbanded canonical state");
+            assert!(
+                matches!(canonical, ConformanceCanonicalStateSnapshot::Disbanded(_)),
+                "the canonical read reports the disband tombstone"
+            );
+            let pending = member
+                .session
+                .conformance_pending_work_snapshot(&gid)
+                .expect("pending-work read")
+                .expect("a disbanded copy answers pending work");
+            assert_eq!(
+                pending.non_stable_epoch_state, 0,
+                "disbanded is a settled lifecycle"
+            );
+            assert_eq!(
+                pending.unresolved_convergence_inputs, 0,
+                "a tombstoned group owns no unresolved convergence input"
+            );
+            let structural = member
+                .session
+                .conformance_structural_progress_snapshot(&gid)
+                .expect("structural-progress read")
+                .expect("a disbanded copy answers structural progress");
+            assert_eq!(
+                structural.pending_work, pending,
+                "the structural read is built from the same pending snapshot"
+            );
+        };
+        assert_terminal(&a);
+        assert_terminal(&b);
+        assert_terminal(&reopen_member(&b).await);
+    }
+
 }
