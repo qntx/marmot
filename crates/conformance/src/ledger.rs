@@ -5,8 +5,8 @@
 //! at MDK rev `3fce954`): the upstream tracker is not exported, and the exact
 //! observation contract (`observe_client_exact`) requires every subject to
 //! report the same per-input dispositions and pending count it computes. The
-//! transitions below must stay identical to upstream; only the error type of
-//! `record_ingest` differs (`Result<&IngestOutcome, ()>` in both).
+//! transitions below must stay identical to upstream; the only departures are
+//! lint-driven (`const fn` markers and an inlined `elapsed_us`).
 
 use std::collections::BTreeMap;
 use std::time::Instant;
