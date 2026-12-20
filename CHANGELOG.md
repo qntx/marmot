@@ -9,6 +9,31 @@ A `vX.Y.Z` tag runs `publish-npm.yml`, which publishes `@qntx/marmot`,
 `@qntx/marmot-wasm` and `@qntx/marmot-native` at one lockstep version through
 npm trusted publishing (OIDC).
 
+## [0.8.0] - 2026-12-20
+
+### Added
+
+- Conformance observation surface: the scenario-input ledger measures
+  exact per-vector observations against the pinned MDK simulator, with
+  the ledger port's real departures documented byte-for-byte (#94).
+
+### Changed
+
+- Raise the `@qntx/nostr` dependency to ^0.19.2 so downstreams dedupe
+  onto one nostr copy (#92).
+
+### Fixed
+
+- mk-core answers exact pending reads for disbanded copies instead of
+  leaking the pending state (#94).
+
+### Internal
+
+- Pin GitHub Actions to commit hashes (#86); build `wn` without the
+  removed Odin installer (#90); README adopts the house style (#88);
+  dependency maintenance: serde 1.0.230, serde_json 1.0.157,
+  curve25519-dalek 5.1.0, standalone lockfiles.
+
 ## [0.7.0] - 2026-12-02
 
 ### Changed (BREAKING)
