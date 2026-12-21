@@ -382,6 +382,9 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot.outputs.artifact }}
@@ -398,6 +401,9 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot-wasm.outputs.artifact }}
@@ -414,6 +420,9 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot-native.outputs.artifact }}
@@ -430,6 +439,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot.outputs.artifact }}
