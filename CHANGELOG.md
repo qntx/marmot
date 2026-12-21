@@ -9,6 +9,16 @@ A `vX.Y.Z` tag runs `publish-npm.yml`, which publishes `@qntx/marmot`,
 `@qntx/marmot-wasm` and `@qntx/marmot-native` at one lockstep version through
 npm trusted publishing (OIDC).
 
+## [0.8.1] - 2026-12-21
+
+### Fixed
+
+- Publish pipeline: the publish jobs now provision Node 26.15.0, whose npm
+  satisfies the publish-npm action's OIDC trusted-publishing requirement;
+  the v0.8.0 tag's jobs failed on the runner's ambient npm 10.9.9, so
+  v0.8.0 never reached the registry and 0.8.1 is the first published
+  release of this line (#103).
+
 ## [0.8.0] - 2026-12-20
 
 ### Added
