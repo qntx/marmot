@@ -307,6 +307,7 @@ jobs:
       package: ${{ steps.run.outputs.package }}
       version: ${{ steps.run.outputs.version }}
       artifact: ${{ steps.run.outputs.artifact }}
+      node-version: ${{ steps.run.outputs.node-version }}
     steps:
       - uses: qntx/workflows/actions/hardened-checkout@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
@@ -328,6 +329,7 @@ jobs:
       package: ${{ steps.run.outputs.package }}
       version: ${{ steps.run.outputs.version }}
       artifact: ${{ steps.run.outputs.artifact }}
+      node-version: ${{ steps.run.outputs.node-version }}
     steps:
       - uses: qntx/workflows/actions/hardened-checkout@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
@@ -353,6 +355,7 @@ jobs:
       package: ${{ steps.run.outputs.package }}
       version: ${{ steps.run.outputs.version }}
       artifact: ${{ steps.run.outputs.artifact }}
+      node-version: ${{ steps.run.outputs.node-version }}
     steps:
       - uses: qntx/workflows/actions/hardened-checkout@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
@@ -382,14 +385,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot.outputs.artifact }}
           package: ${{ needs.pack-marmot.outputs.package }}
           version: ${{ needs.pack-marmot.outputs.version }}
+          node-version: ${{ needs.pack-marmot.outputs.node-version }}
 
   publish-marmot-wasm:
     needs: [publish-marmot, pack-marmot-wasm]
@@ -401,14 +402,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot-wasm.outputs.artifact }}
           package: ${{ needs.pack-marmot-wasm.outputs.package }}
           version: ${{ needs.pack-marmot-wasm.outputs.version }}
+          node-version: ${{ needs.pack-marmot-wasm.outputs.node-version }}
 
   publish-marmot-native:
     needs: [publish-marmot, pack-marmot-native]
@@ -420,14 +419,12 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot-native.outputs.artifact }}
           package: ${{ needs.pack-marmot-native.outputs.package }}
           version: ${{ needs.pack-marmot-native.outputs.version }}
+          node-version: ${{ needs.pack-marmot-native.outputs.node-version }}
 
   # PR and dispatch runs exercise the same publish-npm action with
   # --dry-run — no environment, no id-token, nothing reaches the registry.
@@ -439,26 +436,26 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.15.0
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot.outputs.artifact }}
           package: ${{ needs.pack-marmot.outputs.package }}
           version: ${{ needs.pack-marmot.outputs.version }}
+          node-version: ${{ needs.pack-marmot.outputs.node-version }}
           dry-run: true
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot-wasm.outputs.artifact }}
           package: ${{ needs.pack-marmot-wasm.outputs.package }}
           version: ${{ needs.pack-marmot-wasm.outputs.version }}
+          node-version: ${{ needs.pack-marmot-wasm.outputs.node-version }}
           dry-run: true
       - uses: qntx/workflows/actions/publish-npm@17df48621f924b8405a6b105e1cbe335563f37b6 # v3.1.0
         with:
           artifact: ${{ needs.pack-marmot-native.outputs.artifact }}
           package: ${{ needs.pack-marmot-native.outputs.package }}
           version: ${{ needs.pack-marmot-native.outputs.version }}
+          node-version: ${{ needs.pack-marmot-native.outputs.node-version }}
           dry-run: true
 
   # Artifact hashes for the GitHub release notes: the wasm, every native
