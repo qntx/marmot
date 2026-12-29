@@ -78,20 +78,12 @@ const asScope = (port: Port): WorkerScope => ({
   },
 });
 
-type Fake = {
-  backend: Backend;
-  /** Records the order commit callbacks fire, tagged by handle creation order. */
-  commits: Array<{ rows: number; batch: number[] }>;
-  commitLog: string[];
-};
-
 /**
  * A fake `MarmotBridge`: `load` returns the rows it was constructed over; a `call` echoes the
  * request as response, returns its payloads, and synchronously produces one commit per call when
  * the request decodes to `{"commit":true}`.
  */
 const fakeBackend = (): Backend => {
-  const commits: Fake["commits"] = [];
   const Bridge: BridgeClass = class {
     rows: Uint8Array;
     commit: (batch: Uint8Array) => void;
@@ -100,7 +92,6 @@ const fakeBackend = (): Backend => {
       this.commit = commit;
     }
     open = (config: Uint8Array): Uint8Array => {
-      void this;
       return config;
     };
     call = (request: Uint8Array, payloads: Uint8Array[]): Uint8Array[] => {
@@ -117,7 +108,6 @@ const fakeBackend = (): Backend => {
     close = () => undefined;
     free = () => undefined;
   };
-  void commits;
   return { ...createBackend(Bridge), name: "fake" };
 };
 
@@ -189,9 +179,8 @@ describe("workerBackend", () => {
         order.push(`commit:${[...batch].join(",")}`);
       },
     });
-    const response = await handle.call(utf8Encode(JSON.stringify({ commit: true })), []);
+    await handle.call(utf8Encode(JSON.stringify({ commit: true })), []);
     order.push("settled");
-    void response;
     expect(order).toStrictEqual(["commit:9,9", "settled"]);
     expect(commitLog).toStrictEqual([]);
     channel.port1.close();

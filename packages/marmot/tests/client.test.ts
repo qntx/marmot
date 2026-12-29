@@ -2644,8 +2644,8 @@ describe("MarmotClient", () => {
 
   test("new bridge errors map to the new client kinds", async () => {
     const script = freshScript();
-    script.errors["disband"] = "disbanding_not_enabled";
-    script.errors["forget_group"] = "group_disbanding";
+    script.errors.disband = "disbanding_not_enabled";
+    script.errors.forget_group = "group_disbanding";
     const fixture = await open(script);
     await expect(fixture.client.disband(GROUP)).rejects.toMatchObject({
       kind: "disbanding_not_enabled",
@@ -2768,7 +2768,7 @@ describe("MarmotClient", () => {
 
   test("send_rate_exceeded maps to the client kind", async () => {
     const script = freshScript();
-    script.errors["send_intent"] = "send_rate_exceeded";
+    script.errors.send_intent = "send_rate_exceeded";
     const fixture = await open(script);
     await expect(fixture.client.sendChat(GROUP, "hi")).rejects.toMatchObject({
       kind: "send_rate_exceeded",
