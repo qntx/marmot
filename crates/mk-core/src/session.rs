@@ -2459,7 +2459,9 @@ impl Session {
     ///
     /// # Errors
     /// [`SessionError::MembershipChanged`] on mismatch, [`SessionError::GroupBusy`]
-    /// while unsettled, or the errors of [`Self::send_message`].
+    /// for an unsettled commit, or [`SessionError::Engine`] with
+    /// `app_message_epoch_mismatch` if the epoch or branch changes during
+    /// preparation. Other errors follow [`Self::send_message`].
     pub async fn send_message_checked(
         &mut self,
         group: &GroupId,

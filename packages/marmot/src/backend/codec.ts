@@ -1703,7 +1703,7 @@ export function encodeWireError(error: WireError): Json {
 export function decodeRequest(value: unknown, path: string, reader: PayloadReader): BridgeRequest {
   const o = rec(value, path, [
     "type",
-    "expected_members",
+    ...(isRecord(value) && value["type"] === "send_message" ? ["expected_members"] : []),
     "event",
     "seq",
     "id",
@@ -1841,10 +1841,12 @@ export function decodeRequest(value: unknown, path: string, reader: PayloadReade
         updates: arr(field(o, "updates", path), `${path}.updates`, decodeComponentUpdate),
       };
     case "send_message": {
-      const members = field(o, "expected_members", path);
+      const members = o["expected_members"];
       return {
         expectedMembers:
-          members === null ? undefined : arr(members, `${path}.expected_members`, hex32),
+          members === null || members === undefined
+            ? undefined
+            : arr(members, `${path}.expected_members`, hex32),
         type,
         group: group(path),
         message: decodeAppMessage(field(o, "message", path), `${path}.message`),

@@ -523,8 +523,10 @@ export class MarmotClient {
   }
 
   /**
-   * Supply all reviewed account pubkeys (including self) to reject roster changes before
-   * encryption.
+   * Supply all reviewed account pubkeys (including self) to reject roster changes before encryption
+   * (`membership_changed`). A pending commit can yield `group_busy`. An epoch or branch change
+   * during preparation surfaces as `engine` (bridge detail `app_message_epoch_mismatch`) even if
+   * accounts still match.
    */
   async sendMessage(
     group: string,

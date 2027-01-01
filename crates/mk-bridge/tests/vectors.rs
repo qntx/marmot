@@ -421,3 +421,16 @@ async fn payload_cases() {
         check(response, "bridge");
     }
 }
+
+#[test]
+fn unchecked_send_accepts_omission_and_encodes_null() {
+    let mut omitted = read_object("request.json")["send_message"].clone();
+    omitted.as_object_mut().unwrap().remove("expected_members");
+    let mut canonical = omitted.clone();
+    canonical["expected_members"] = Value::Null;
+    for input in [omitted, canonical.clone()] {
+        let request: Request = serde_json::from_value(input).unwrap();
+        assert!(matches!(&request, Request::SendMessage(args) if args.expected_members.is_none()));
+        assert_eq!(serde_json::to_value(request).unwrap(), canonical);
+    }
+}
