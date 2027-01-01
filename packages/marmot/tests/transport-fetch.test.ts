@@ -103,8 +103,6 @@ describe("fetchEvents", () => {
   });
 
   test("the timeout fires and closes subscriptions that never ended", async () => {
-    const network = fakeRelay();
-    const port = network.port("t");
     // A silent port: subscribes but never emits eose/closed.
     const silent = {
       publish: async () => Promise.resolve("accepted" as const),
@@ -118,7 +116,6 @@ describe("fetchEvents", () => {
     timer.tick(FETCH_TIMEOUT_MS);
     const result = await pending;
     expect(result).toStrictEqual({ events: [], emptyRelays: [] });
-    void port;
   });
 
   test("an empty relay list resolves immediately with no subscriptions", async () => {
