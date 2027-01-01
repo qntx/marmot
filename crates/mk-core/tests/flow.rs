@@ -332,7 +332,7 @@ mod flow_tests {
             a.session
                 .send_message_checked(&gid, chat("private"), &reviewed)
                 .await,
-            Err(mk_core::SessionError::MembershipChanged)
+            Err(SessionError::MembershipChanged)
         ));
         assert_eq!(a.session.awaiting_durability(), before);
         let current = [c.session.account(), reviewed[0], reviewed[1], reviewed[0]];
