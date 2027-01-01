@@ -582,12 +582,27 @@ export async function scenarioMain(): Promise<ScenarioReport> {
   await waitForTranscripts([a, b], group, expected);
   // C joins, then is removed.
   const invitees = await a.client.lookupInvitees(c.signer.pubkey, [LOOKUP]);
-  await a.client.invite(group, invitees);
+  const expectedMembers = [b.signer.pubkey.toUpperCase(), a.signer.pubkey, b.signer.pubkey];
+  const message = { kind: 9, tags: [], content: "private" };
+  const invite = a.client.invite(group, invitees);
+  const rejected = async () => {
+    try {
+      await a.client.sendMessage(group, message, { expectedMembers });
+    } catch (error) {
+      if (error instanceof MarmotError && error.kind === "membership_changed") {
+        return;
+      }
+      throw error;
+    }
+    throw new Error("stale roster accepted");
+  };
+  await Promise.all([invite, rejected()]);
   await waitFor(
     () => c.invites.some((event) => event.type === "joined" && event.group === group),
     "c joined invite",
   );
   await waitFor(async () => (await c.client.group(group)) !== undefined, "c group snapshot");
+  await rejected();
   await a.client.removeMembers(group, [c.signer.pubkey]);
   await waitFor(async () => {
     const snapshot = await c.client.group(group);
@@ -882,7 +897,19 @@ export async function scenarioInviteRetry(): Promise<ScenarioReport> {
     "c joined invite",
   );
   await waitFor(async () => (await c.client.group(group)) !== undefined, "c group snapshot");
-  await send(a, group, "a>c");
+  await a.client.sendMessage(
+    group,
+    { kind: 9, tags: [], content: "a>c" },
+    {
+      expectedMembers: [
+        c.signer.pubkey,
+        b.signer.pubkey.toUpperCase(),
+        a.signer.pubkey,
+        b.signer.pubkey,
+      ],
+    },
+  );
+  a.sent.add("a>c");
   await waitFor(() => contents(c, group).includes("a>c"), "c received a>c");
   await send(c, group, "c>a");
   await waitFor(() => contents(a, group).includes("c>a"), "a received c>a");

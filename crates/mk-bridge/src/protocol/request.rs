@@ -191,6 +191,11 @@ pub struct UpdateAppComponentsRequest {
     pub updates: Vec<ComponentUpdate>,
 }
 
+/// Reviewed account keys, including the sender.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ReviewedMembers(#[serde(with = "hex_str_seq")] pub Vec<[u8; 32]>);
+
 /// Send an application message (kind 9 chat, kind 7 reactions).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,6 +205,8 @@ pub struct SendMessageRequest {
     pub group: Vec<u8>,
     /// The inner app event.
     pub message: AppMessage,
+    /// Require exact account-set equality before encryption.
+    pub expected_members: Option<ReviewedMembers>,
 }
 
 /// Encrypt an attachment and pin it to the current media epoch.

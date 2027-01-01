@@ -353,6 +353,7 @@
     "type": "send_media"
   },
   "send_message": {
+    "expected_members": ["abababababababababababababababababababababababababababababababab"],
     "group": "dead",
     "message": {
       "content": "hi",

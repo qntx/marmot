@@ -155,6 +155,7 @@ fn concurrent_callers_serialize_on_one_handle() {
                 &signer,
                 SHARED_NOW,
                 &Request::SendMessage(SendMessageRequest {
+                    expected_members: None,
                     group: group.clone(),
                     message: AppMessage {
                         kind: 9,

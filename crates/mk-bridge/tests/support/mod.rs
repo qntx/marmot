@@ -906,6 +906,7 @@ where
         self.advance(1_000);
         let response = self
             .call(Request::SendMessage(SendMessageRequest {
+                expected_members: None,
                 group: group.to_vec(),
                 message: AppMessage {
                     kind: 9,

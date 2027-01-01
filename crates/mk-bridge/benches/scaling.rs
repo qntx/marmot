@@ -237,6 +237,7 @@ where
     let start = Instant::now();
     let response = a
         .call(Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.to_vec(),
             message: AppMessage {
                 kind: 9,
@@ -419,6 +420,7 @@ async fn single500_once() -> f64 {
         a.advance(1_000);
         let response = a
             .call(Request::SendMessage(SendMessageRequest {
+                expected_members: None,
                 group: group.clone(),
                 message: AppMessage {
                     kind: 9,

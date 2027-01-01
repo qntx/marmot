@@ -22,10 +22,11 @@ pub use request::{
     EnsureKeyPackageRequest, ForgetGroupRequest, GroupRequest, HistoryFetchedRequest,
     IngestRequest, InviteRequest, LeaveRequest, NoArgs, OpenAttachmentRequest,
     PublishInboxRelaysRequest, ReaddMemberRequest, RejoinOffersRequest, RemoveMembersRequest,
-    ReportPublishRequest, ReportRequest, Request, SealAttachmentRequest, SelectKeyPackagesRequest,
-    SelfUpdateRequest, SendIntentRequest, SendMediaRequest, SendMessageRequest, SetAdminRequest,
-    SetEncryptedMediaPolicyRequest, SetGroupAvatarRequest, SetRetentionRequest, SignOutRequest,
-    SignerReplyRequest, SubmitProofRequest, UpdateAppComponentsRequest, UpdateGroupProfileRequest,
+    ReportPublishRequest, ReportRequest, Request, ReviewedMembers, SealAttachmentRequest,
+    SelectKeyPackagesRequest, SelfUpdateRequest, SendIntentRequest, SendMediaRequest,
+    SendMessageRequest, SetAdminRequest, SetEncryptedMediaPolicyRequest, SetGroupAvatarRequest,
+    SetRetentionRequest, SignOutRequest, SignerReplyRequest, SubmitProofRequest,
+    UpdateAppComponentsRequest, UpdateGroupProfileRequest,
 };
 pub use result::{
     AttachmentData, AwaitingDurabilityResult, GroupCreatedResult, GroupResult, GroupsResult,
@@ -40,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{BridgeError, invalid_reason};
 
 /// Wire protocol version. Bumped on any breaking schema change.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Maximum accepted request/config byte length.
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;

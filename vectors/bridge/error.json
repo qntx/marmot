@@ -67,6 +67,9 @@
     "kind": "media",
     "reason": "media_error"
   },
+  "membership_changed": {
+    "kind": "membership_changed"
+  },
   "media_epoch_stale": {
     "kind": "media_epoch_stale"
   },

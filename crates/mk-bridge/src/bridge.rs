@@ -1315,7 +1315,18 @@ fn op_update_app_components(
 fn op_send_message(args: SendMessageRequest) -> impl FnOnce(Box<Session>) -> OpFuture {
     let group = core::GroupId(args.group);
     let message: core::AppMessage = args.message.into();
-    op_sent(move |session| Box::pin(async move { session.send_message(&group, message).await }))
+    op_sent(move |session| {
+        Box::pin(async move {
+            if let Some(keys) = args.expected_members {
+                let accounts: Vec<_> = keys.0.into_iter().map(core::AccountId).collect();
+                session
+                    .send_message_checked(&group, message, &accounts)
+                    .await
+            } else {
+                session.send_message(&group, message).await
+            }
+        })
+    })
 }
 
 /// `send_intent` as an operation future.

@@ -155,6 +155,8 @@ pub enum BridgeError {
     MissingRequiredCapabilities,
     /// The group is busy; retry after `tick`.
     GroupBusy,
+    /// The live roster differs from the reviewed accounts.
+    MembershipChanged,
     /// An own-commit confirm collided with a retained checkpoint.
     ConfirmConflict,
     /// An outbound id no live obligation matches.
@@ -237,6 +239,7 @@ impl fmt::Display for BridgeError {
             Self::AdminDepletion => f.write_str("last active admin cannot leave"),
             Self::LeaveAlreadyRequested => f.write_str("leave already requested"),
             Self::MissingRequiredCapabilities => f.write_str("missing required capabilities"),
+            Self::MembershipChanged => f.write_str("membership changed"),
             Self::GroupBusy => f.write_str("group unsettled"),
             Self::ConfirmConflict => f.write_str("own-commit confirm conflict"),
             Self::UnknownOutbound => f.write_str("unknown outbound"),
@@ -295,6 +298,7 @@ pub(crate) fn session_error(error: &SessionError) -> BridgeError {
         SessionError::AdminDepletion => BridgeError::AdminDepletion,
         SessionError::LeaveAlreadyRequested => BridgeError::LeaveAlreadyRequested,
         SessionError::MissingRequiredCapabilities => BridgeError::MissingRequiredCapabilities,
+        SessionError::MembershipChanged => BridgeError::MembershipChanged,
         SessionError::GroupBusy => BridgeError::GroupBusy,
         SessionError::ConfirmConflict => BridgeError::ConfirmConflict,
         SessionError::UnknownOutbound => BridgeError::UnknownOutbound,

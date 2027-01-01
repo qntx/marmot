@@ -606,8 +606,12 @@ export class Engine {
   }
 
   /** Send an application message. */
-  async sendMessage(group: string, message: AppMessage): Promise<SentMessage> {
-    return this.op({ type: "send_message", group, message }, (r) =>
+  async sendMessage(
+    group: string,
+    message: AppMessage,
+    expectedMembers?: string[],
+  ): Promise<SentMessage> {
+    return this.op({ type: "send_message", group, message, expectedMembers }, (r) =>
       r.type === "message_sent" ? { outcome: r.outcome, message: r.message } : MISS,
     );
   }

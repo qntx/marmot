@@ -572,6 +572,9 @@ pub enum SessionError {
     /// is unresolved. Retry after [`Session::tick`].
     #[error("group unsettled")]
     GroupBusy,
+    /// The live roster differs from the reviewed accounts.
+    #[error("membership changed")]
+    MembershipChanged,
     /// An own-commit confirm collided on the checkpoint a previous confirm
     /// of the byte-identical commit left behind: the checkpoint id derives
     /// from the commit digest and the epoch matches, but the captured blob
@@ -2448,6 +2451,42 @@ impl Session {
         group: &GroupId,
         message: AppMessage,
     ) -> Result<SentMessage, SessionError> {
+        self.send_message_at(group, message, None).await
+    }
+
+    /// Send only to the reviewed set of accounts, including the sender.
+    /// Pin the epoch so an unsettled send cannot queue across a roster change.
+    ///
+    /// # Errors
+    /// [`SessionError::MembershipChanged`] on mismatch, [`SessionError::GroupBusy`]
+    /// while unsettled, or the errors of [`Self::send_message`].
+    pub async fn send_message_checked(
+        &mut self,
+        group: &GroupId,
+        message: AppMessage,
+        expected_members: &[AccountId],
+    ) -> Result<SentMessage, SessionError> {
+        let gid = engine_gid(group);
+        let members = self.engine.members(&gid).map_err(session_engine_error)?;
+        let live: HashSet<_> = members.iter().map(|member| member.id.as_slice()).collect();
+        if live
+            != expected_members
+                .iter()
+                .map(|account| account.0.as_slice())
+                .collect()
+        {
+            return Err(SessionError::MembershipChanged);
+        }
+        let pin = self.engine.epoch_pin(&gid).map_err(session_engine_error)?;
+        self.send_message_at(group, message, Some(pin)).await
+    }
+
+    async fn send_message_at(
+        &mut self,
+        group: &GroupId,
+        message: AppMessage,
+        expected_epoch: Option<EpochPin>,
+    ) -> Result<SentMessage, SessionError> {
         let kind = u64::from(message.kind);
         if kind == MARMOT_APP_EVENT_KIND_AGENT_STREAM_START
             || matches!(
@@ -2474,7 +2513,7 @@ impl Session {
         {
             return Err(SessionError::ReservedAppEvent);
         }
-        self.send_app_event(group, kind, message.tags, message.content, None)
+        self.send_app_event(group, kind, message.tags, message.content, expected_epoch)
             .await
     }
 

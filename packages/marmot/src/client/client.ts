@@ -522,8 +522,18 @@ export class MarmotClient {
     return this.op(async (engine) => groups.updateGroupProfile(engine, group, profile));
   }
 
-  async sendMessage(group: string, message: AppMessage): Promise<SentMessage> {
-    return this.op(async (engine) => groups.sendMessage(engine, group, message));
+  /**
+   * Supply all reviewed account pubkeys (including self) to reject roster changes before
+   * encryption.
+   */
+  async sendMessage(
+    group: string,
+    message: AppMessage,
+    options?: { expectedMembers?: ReadonlyArray<string> },
+  ): Promise<SentMessage> {
+    const reviewed = options?.expectedMembers;
+    const expectedMembers = reviewed === undefined ? undefined : [...reviewed];
+    return this.op(async (engine) => groups.sendMessage(engine, group, message, expectedMembers));
   }
 
   /** Send a chat message; `replyTo` adds the `e`/`q` reply pair. */
