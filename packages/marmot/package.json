@@ -1,6 +1,6 @@
 {
   "name": "@qntx/marmot",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Marmot (MLS over Nostr) SDK for web, iOS and Android",
   "keywords": [
     "marmot",
