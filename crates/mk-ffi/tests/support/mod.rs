@@ -563,6 +563,7 @@ pub trait SessionDriver {
     fn send_chat(&mut self, relay: &mut FakeRelay, group: &[u8], text: &str) {
         self.advance(1_000);
         let response = self.call(Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.to_vec(),
             message: AppMessage {
                 kind: 9,

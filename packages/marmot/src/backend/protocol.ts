@@ -1,5 +1,5 @@
 /**
- * TypeScript mirror of the mk-bridge JSON wire protocol (`PROTOCOL_VERSION` 13). Decoded
+ * TypeScript mirror of the mk-bridge JSON wire protocol (`PROTOCOL_VERSION` 14). Decoded
  * representation: `u64` fields arrive as decimal strings and decode to `bigint`; identifiers (event
  * ids, pubkeys, group ids, nostr group ids, signatures, outbound ids, hashes, nonces) decode to
  * validated lowercase hex `string`s; payload blobs (`key_package`, component `data`, attachment
@@ -17,7 +17,7 @@ import type { InputCategory } from "../core/errors.ts";
 export type Complete<T extends never> = T;
 
 /** Wire protocol version. Bumped on any breaking schema change. */
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 /** Maximum number of binary payloads one call may carry. */
 export const MAX_PAYLOADS = 8;
@@ -851,7 +851,12 @@ export type BridgeRequest =
       description: string | undefined;
     }
   | { type: "update_app_components"; group: string; updates: ComponentUpdate[] }
-  | { type: "send_message"; group: string; message: AppMessage }
+  | {
+      type: "send_message";
+      group: string;
+      message: AppMessage;
+      expectedMembers: string[] | undefined;
+    }
   | { type: "send_intent"; group: string; intent: MessageIntent }
   | {
       type: "report";
@@ -1064,6 +1069,7 @@ export type PlainErrorKind =
   | "closed"
   | "confirm_conflict"
   | "disbanding_not_enabled"
+  | "membership_changed"
   | "group_busy"
   | "group_disbanding"
   | "host_failed"
@@ -1120,6 +1126,7 @@ export const ERROR_KINDS = [
   "confirm_conflict",
   "disbanding_not_enabled",
   "engine",
+  "membership_changed",
   "group_busy",
   "group_disbanding",
   "host_failed",

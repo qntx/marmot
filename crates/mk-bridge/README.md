@@ -46,15 +46,26 @@ reopened from durable rows.
 
 ## Protocol
 
-`PROTOCOL_VERSION = 13`. Requests over `MAX_REQUEST_BYTES` (64 MiB) are
+`PROTOCOL_VERSION = 14`. Requests over `MAX_REQUEST_BYTES` (64 MiB) are
 refused with `too_large`. Encoding rules: UTF-8 JSON; bytes as lowercase hex;
 `u64` as decimal strings; `u8`/`u16`/`u32` as JSON numbers; options always
-emitted and decoding to `null`; internally-tagged enums with snake_case
+emitted with `null` for absent values; internally-tagged enums with snake_case
 variant names; `deny_unknown_fields`. Serde error messages are never
 surfaced — decode failures map to `invalid_request` with a fixed reason
 label. Any change to an existing message's shape bumps `PROTOCOL_VERSION`;
 every protocol variant has a canonical encoding in `vectors/bridge` (see
 `vectors/bridge/README.md`), replayed by `tests/vectors.rs`.
+
+Only `send_message` accepts `expected_members`. An unchecked send encodes
+it as `null`. Both decoders also accept omission. For a checked send, pass
+an array of 32-byte account pubkeys in lowercase hex, including the sender.
+Order and duplicates do not affect the comparison.
+
+A roster mismatch returns `membership_changed` before encryption. Even
+with matching accounts, a pending commit can return `group_busy` instead
+of queuing the send. If the epoch or branch changes during preparation,
+the pin check returns `engine` with detail `app_message_epoch_mismatch`.
+That failure alone does not imply a membership change.
 
 ## Binary payloads
 

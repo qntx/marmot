@@ -65,8 +65,9 @@ export async function sendMessage(
   engine: Engine,
   group: string,
   message: AppMessage,
+  expectedMembers?: string[],
 ): Promise<SentMessage> {
-  return engine.sendMessage(group, message);
+  return engine.sendMessage(group, message, expectedMembers);
 }
 
 /** Send a chat message; `replyTo` adds the `e`/`q` reply pair. */

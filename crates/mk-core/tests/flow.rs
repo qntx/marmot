@@ -308,6 +308,16 @@ mod flow_tests {
             .count();
         assert_eq!(b_seen, 250, "A receives all 250 of B's messages");
 
+        let reviewed = [
+            b.session.account(),
+            a.session.account(),
+            b.session.account(),
+        ];
+        let chat = |text: &str| mk_core::AppMessage {
+            kind: 9,
+            tags: vec![],
+            content: text.to_owned(),
+        };
         // A adds C; all three exchange messages and read each other's.
         add_member(&mut a, &mut c, &relay, &gid).await;
         sync_member(&mut a, &relay, RELAY, &gid).await;
@@ -317,7 +327,20 @@ mod flow_tests {
         assert_eq!(member_accounts(&b, &gid).len(), 3);
         assert_eq!(member_accounts(&c, &gid).len(), 3);
 
-        send_chat(&mut a, &relay, &gid, "from-a").await;
+        let before = a.session.awaiting_durability();
+        assert!(matches!(
+            a.session
+                .send_message_checked(&gid, chat("private"), &reviewed)
+                .await,
+            Err(SessionError::MembershipChanged)
+        ));
+        assert_eq!(a.session.awaiting_durability(), before);
+        let current = [c.session.account(), reviewed[0], reviewed[1], reviewed[0]];
+        a.session
+            .send_message_checked(&gid, chat("from-a"), &current)
+            .await
+            .expect("checked send");
+        flush(&mut a, &relay).await;
         send_chat(&mut b, &relay, &gid, "from-b").await;
         send_chat(&mut c, &relay, &gid, "from-c").await;
         let drained_a = sync_member(&mut a, &relay, RELAY, &gid).await;
@@ -331,6 +354,7 @@ mod flow_tests {
             ("c", &drained_c, ["from-a", "from-b"]),
         ] {
             let got = received(drained);
+            assert!(!got.iter().any(|text| text == "private"));
             for want in wants {
                 assert!(
                     got.contains(&want.to_owned()),

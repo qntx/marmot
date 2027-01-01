@@ -319,6 +319,7 @@ async fn run_n(n: usize) -> Value {
         let start = Instant::now();
         let response = creator
             .call(Request::SendMessage(SendMessageRequest {
+                expected_members: None,
                 group: group.clone(),
                 message: AppMessage {
                     kind: 9,

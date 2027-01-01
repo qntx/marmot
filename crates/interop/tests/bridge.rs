@@ -437,6 +437,7 @@ impl BridgeMember {
     async fn send(&mut self, rig: &Rig, gid: &[u8], content: &str) {
         match self
             .call(Request::SendMessage(SendMessageRequest {
+                expected_members: None,
                 group: gid.to_vec(),
                 message: AppMessage {
                     kind: CHAT_KIND,

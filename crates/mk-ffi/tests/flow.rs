@@ -136,6 +136,10 @@ fn two_member_flow_reopen_rotate_and_retry() {
     // the next take_outbound re-hands the artifact and bob receives it.
     relay.unavailable = true;
     let response = alice.call(Request::SendMessage(SendMessageRequest {
+        expected_members: Some(ReviewedMembers(vec![
+            bob.signer.account().0,
+            alice.signer.account().0,
+        ])),
         group: group.clone(),
         message: AppMessage {
             kind: 9,

@@ -68,6 +68,7 @@ async fn timed_send(
     let start = Instant::now();
     let response = a
         .call(Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.to_vec(),
             message: AppMessage {
                 kind: 9,
@@ -195,6 +196,7 @@ async fn large_group_first_and_200_sends_stage() {
         let start = Instant::now();
         let response = creator
             .call(Request::SendMessage(SendMessageRequest {
+                expected_members: None,
                 group: group.clone(),
                 message: AppMessage {
                     kind: 9,

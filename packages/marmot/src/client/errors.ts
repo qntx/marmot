@@ -20,6 +20,7 @@ export type MarmotErrorKind =
   | "no_relay_list"
   | "no_inbox_relays"
   | "no_key_package"
+  | "membership_changed"
   | "group_busy"
   | "unknown_group"
   | "not_a_member"
@@ -56,6 +57,7 @@ export class MarmotError extends Error {
 
 /** Bridge error kinds that map one-to-one onto `MarmotErrorKind`s. */
 const BRIDGE_KIND_MAP: Partial<Record<WireError["kind"], MarmotErrorKind>> = {
+  membership_changed: "membership_changed",
   group_busy: "group_busy",
   unknown_group: "unknown_group",
   not_a_member: "not_a_member",

@@ -201,6 +201,25 @@ function protocolVersionOf(source: string): number {
 }
 
 describe("bridge wire vectors", () => {
+  test("only send_message accepts expected_members", () => {
+    const requests = vector("request");
+    const intent = requests["send_intent"] as Record<string, unknown>;
+    const send = requests["send_message"] as Record<string, unknown>;
+    const misplaced = { ...intent, expected_members: send["expected_members"] };
+    expect(() => decodeRequest(misplaced, "request", payloadless())).toThrow(DecodeError);
+  });
+
+  test("unchecked sends accept omission and encode explicit null", () => {
+    const send = vector("request")["send_message"] as Record<string, unknown>;
+    const omitted = { type: "send_message", group: send["group"], message: send["message"] };
+    const canonical = { ...omitted, expected_members: null };
+    for (const input of [omitted, canonical]) {
+      const decoded = decodeRequest(input, "request", payloadless());
+      expect(decoded).toMatchObject({ type: "send_message", expectedMembers: undefined });
+      expect(encodeRequest(decoded, createPayloadWriter().writer)).toStrictEqual(canonical);
+    }
+  });
+
   test("PROTOCOL_VERSION matches mk-bridge", () => {
     expect(protocolVersionOf(readFileSync(PROTOCOL_RS, "utf8"))).toBe(PROTOCOL_VERSION);
   });

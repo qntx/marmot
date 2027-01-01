@@ -244,6 +244,7 @@ async fn every_request_variant() {
     mark!(
         "send_message",
         &a.call(Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.clone(),
             message: AppMessage {
                 kind: 9,
@@ -987,6 +988,7 @@ async fn durability_gate() {
     a.advance(1_000);
     let response = a
         .call(Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.clone(),
             message: AppMessage {
                 kind: 9,
@@ -1043,6 +1045,7 @@ async fn durability_gate() {
     a.advance(1_000);
     let response = a
         .call(Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.clone(),
             message: AppMessage {
                 kind: 9,
@@ -1832,6 +1835,7 @@ async fn run_scenario(
                 a.advance(1_000);
                 let response = a
                     .call(Request::SendMessage(SendMessageRequest {
+                        expected_members: None,
                         group: run.group.clone(),
                         message: AppMessage {
                             kind: 9,
@@ -2065,6 +2069,7 @@ async fn crash_consistency() {
         sender.advance(1_000);
         sender
             .call(Request::SendMessage(SendMessageRequest {
+                expected_members: None,
                 group: group.clone(),
                 message: AppMessage {
                     kind: 9,
@@ -2682,6 +2687,7 @@ async fn send_pacing_rate_exceeded() {
 
     let message = |text: String| {
         Request::SendMessage(SendMessageRequest {
+            expected_members: None,
             group: group.clone(),
             message: AppMessage {
                 kind: 9,
