@@ -121,6 +121,7 @@ const TABLE: &[(&str, &str, Mapping)] = &[
         Request("update_app_components"),
     ),
     ("Session", "send_message", Request("send_message")),
+    ("Session", "send_message_checked", Request("send_message")),
     ("Session", "send_intent", Request("send_intent")),
     ("Session", "report", Request("report")),
     ("Session", "dismiss_reports", Request("dismiss_reports")),
