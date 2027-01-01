@@ -9,6 +9,21 @@ A `vX.Y.Z` tag runs `publish-npm.yml`, which publishes `@qntx/marmot`,
 `@qntx/marmot-wasm` and `@qntx/marmot-native` at one lockstep version through
 npm trusted publishing (OIDC).
 
+## [0.9.0] - 2027-01-01
+
+### Added
+
+- Pass `{ expectedMembers }` to `MarmotClient.sendMessage` to check the
+  reviewed account set, including the sender, before encryption. A roster
+  change rejects the send with `membership_changed`. Order, duplicate keys
+  and hex case do not affect the comparison. Omitting the option preserves
+  ordinary sends (#110).
+
+### Changed
+
+- Bridge protocol 14 adds the nullable `send_message.expected_members`
+  field. Upgrade the client and its WASM or native backend together.
+
 ## [0.8.1] - 2026-12-21
 
 ### Fixed
